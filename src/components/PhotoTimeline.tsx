@@ -56,8 +56,12 @@ export function PhotoTimeline({
   onReorderPhotos,
 }: PhotoTimelineProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const dragStartRef = useRef<{ index: number; x: number; y: number } | null>(null);
+  const draggingIndexRef = useRef<number | null>(null);
+  const suppressNextClickRef = useRef(false);
+
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
@@ -68,6 +72,20 @@ export function PhotoTimeline({
     }
   };
 
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const onTouchMove = (e: TouchEvent) => {
+      if (draggingIndexRef.current !== null && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+    strip.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      strip.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
+
   const handleFilesSelected = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     await onAddPhotos(Array.from(fileList));
@@ -76,11 +94,14 @@ export function PhotoTimeline({
 
   const handlePointerDown = (index: number, e: React.PointerEvent<HTMLButtonElement>) => {
     clearLongPress();
+    suppressNextClickRef.current = false;
     const target = e.currentTarget;
     const pointerId = e.pointerId;
     dragStartRef.current = { index, x: e.clientX, y: e.clientY };
 
     longPressTimerRef.current = window.setTimeout(() => {
+      draggingIndexRef.current = index;
+      suppressNextClickRef.current = true;
       setDraggingIndex(index);
       setHoverIndex(index);
       try {
@@ -92,7 +113,7 @@ export function PhotoTimeline({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (draggingIndex === null) {
+    if (draggingIndexRef.current === null) {
       if (dragStartRef.current) {
         const dx = Math.abs(e.clientX - dragStartRef.current.x);
         const dy = Math.abs(e.clientY - dragStartRef.current.y);
@@ -116,9 +137,11 @@ export function PhotoTimeline({
 
   const finishDrag = () => {
     clearLongPress();
-    if (draggingIndex !== null && hoverIndex !== null && draggingIndex !== hoverIndex) {
-      onReorderPhotos(draggingIndex, hoverIndex);
+    const fromIdx = draggingIndexRef.current;
+    if (fromIdx !== null && hoverIndex !== null && fromIdx !== hoverIndex) {
+      onReorderPhotos(fromIdx, hoverIndex);
     }
+    draggingIndexRef.current = null;
     setDraggingIndex(null);
     setHoverIndex(null);
     dragStartRef.current = null;
@@ -131,7 +154,7 @@ export function PhotoTimeline({
         {photos.length > 1 && <span className="section-hint">Maintenir pour glisser</span>}
       </div>
 
-      <div className="timeline-strip">
+      <div ref={stripRef} className="timeline-strip">
         <input
           ref={inputRef}
           type="file"
@@ -163,8 +186,15 @@ export function PhotoTimeline({
                 data-photo-index={index}
                 className={`photo-card ${isSelected ? 'selected' : ''} ${isDragging ? 'dragging' : ''} ${isDropTarget ? 'drop-target' : ''}`}
                 aria-label={`Photo ${index + 1}`}
+                onContextMenu={(e) => e.preventDefault()}
                 onClick={() => {
-                  if (draggingIndex === null) onSelectPhoto(photo.id);
+                  if (suppressNextClickRef.current) {
+                    suppressNextClickRef.current = false;
+                    return;
+                  }
+                  if (draggingIndexRef.current === null) {
+                    onSelectPhoto(photo.id);
+                  }
                 }}
                 onPointerDown={(e) => handlePointerDown(index, e)}
                 onPointerMove={handlePointerMove}

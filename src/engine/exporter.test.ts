@@ -169,4 +169,44 @@ describe('exporter', () => {
     expect(blob.type).toBe('video/mp4');
     expect(muxerFinalizeMock).toHaveBeenCalledTimes(1);
   });
+
+  it('yields instead of flushing videoEncoder mid-loop when queue grows', async () => {
+    const flushMock = vi.fn(async () => {});
+    (globalThis as Record<string, unknown>).VideoEncoder = class {
+      static isConfigSupported = vi.fn(async () => ({ supported: true }));
+      encodeQueueSize = 0;
+      configure = vi.fn();
+      encode = vi.fn((_f: unknown) => {
+        this.encodeQueueSize = 10;
+        setTimeout(() => {
+          this.encodeQueueSize = 0;
+        }, 0);
+      });
+      flush = flushMock;
+      close = vi.fn();
+      constructor(private init: { output: (c: unknown, m: unknown) => void }) {
+        const orig = this.encode;
+        this.encode = vi.fn((f: unknown) => {
+          orig(f);
+          this.init.output({ byteLength: 5 }, {});
+        });
+      }
+    };
+
+    vi.spyOn(audioMixer, 'renderAudioMix').mockResolvedValue(null);
+    vi.spyOn(renderer, 'renderFrame').mockImplementation(() => {});
+    const state: ProjectState = {
+      aspectRatio: '1:1',
+      fitMode: 'cover',
+      photos: [{ id: 'p1', mediaId: 'm1', name: '1.jpg', durationMs: 500, transitionAfter: 'none' }],
+      audioClips: [],
+    };
+    await exportProjectToMp4({
+      state,
+      assets: new Map(),
+      audioBlobs: new Map(),
+      onProgress: vi.fn(),
+    });
+    expect(flushMock).toHaveBeenCalledTimes(1);
+  });
 });

@@ -28,6 +28,8 @@ export function PreviewPlayer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioCtrlRef = useRef<AudioPreviewController | null>(null);
   const rafRef = useRef<number | null>(null);
+  const playbackTokenRef = useRef(0);
+  const isPlayingRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
@@ -39,6 +41,8 @@ export function PreviewPlayer({
   assetsRef.current = assets;
   const totalRef = useRef(totalDurationMs);
   totalRef.current = totalDurationMs;
+  const currentTimeRef = useRef(currentTimeMs);
+  currentTimeRef.current = currentTimeMs;
 
   if (!audioCtrlRef.current) {
     audioCtrlRef.current = new AudioPreviewController();
@@ -46,10 +50,15 @@ export function PreviewPlayer({
 
   useEffect(() => {
     return () => {
+      playbackTokenRef.current++;
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       audioCtrlRef.current?.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    audioCtrlRef.current?.pruneCache(new Set(state.audioClips.map((c) => c.mediaId)));
+  }, [state.audioClips]);
 
   const drawAt = useCallback((timeMs: number) => {
     const canvas = canvasRef.current;
@@ -66,20 +75,23 @@ export function PreviewPlayer({
   }, []);
 
   useEffect(() => {
-    if (currentTimeMs > totalDurationMs) {
+    if (isPlayingRef.current) return;
+    if (currentTimeRef.current > totalDurationMs) {
       setCurrentTimeMs(0);
       drawAt(0);
     } else {
-      drawAt(currentTimeMs);
+      drawAt(currentTimeRef.current);
     }
-  }, [state, assets, totalDurationMs, currentTimeMs, drawAt]);
+  }, [state, assets, totalDurationMs, drawAt]);
 
   const stopPlayback = useCallback(() => {
+    playbackTokenRef.current++;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
     audioCtrlRef.current?.stop();
+    isPlayingRef.current = false;
     setIsPlaying(false);
     onPlayingChange?.(false);
   }, [onPlayingChange]);
@@ -89,17 +101,37 @@ export function PreviewPlayer({
       const maxDur = totalRef.current;
       if (maxDur <= 0) return;
 
+      const token = ++playbackTokenRef.current;
       const startPos = fromMs >= maxDur ? 0 : fromMs;
+      isPlayingRef.current = true;
       setIsPlaying(true);
       onPlayingChange?.(true);
 
       const hasAudio = stateRef.current.audioClips.length > 0;
       const perfStart = performance.now();
-      if (hasAudio) {
-        await audioCtrlRef.current?.start(stateRef.current.audioClips, audioBlobs, startPos);
+
+      try {
+        if (hasAudio) {
+          const started = await audioCtrlRef.current?.start(
+            stateRef.current.audioClips,
+            audioBlobs,
+            startPos,
+          );
+          if (!started || token !== playbackTokenRef.current) {
+            return;
+          }
+        } else if (token !== playbackTokenRef.current) {
+          return;
+        }
+      } catch {
+        if (token === playbackTokenRef.current) {
+          stopPlayback();
+        }
+        return;
       }
 
       const tick = () => {
+        if (token !== playbackTokenRef.current) return;
         const nowMs = hasAudio
           ? (audioCtrlRef.current?.getCurrentTimeMs() ?? startPos)
           : startPos + (performance.now() - perfStart);
@@ -123,11 +155,10 @@ export function PreviewPlayer({
 
   // Stop playback if timeline media changes while playing
   useEffect(() => {
-    if (isPlaying) {
+    if (isPlayingRef.current) {
       stopPlayback();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.photos, state.audioClips]);
+  }, [state.photos, state.audioClips, stopPlayback]);
 
   const handleTogglePlay = () => {
     if (isPlaying) {
@@ -138,7 +169,7 @@ export function PreviewPlayer({
   };
 
   const handleScrub = (nextMs: number) => {
-    if (isPlaying) {
+    if (isPlayingRef.current) {
       stopPlayback();
     }
     setCurrentTimeMs(nextMs);

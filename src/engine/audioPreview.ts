@@ -84,6 +84,7 @@ export class AudioPreviewController {
   private anchorCtxTime = 0;
   private anchorPlayMs = 0;
   private running = false;
+  private playbackToken = 0;
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -104,15 +105,27 @@ export class AudioPreviewController {
     return decoded;
   }
 
+  pruneCache(activeMediaIds: Set<string>): void {
+    for (const key of this.bufferCache.keys()) {
+      if (!activeMediaIds.has(key)) {
+        this.bufferCache.delete(key);
+      }
+    }
+  }
+
   async start(
     clips: AudioClip[],
     audioBlobs: Map<string, Blob>,
     startAtMs: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     this.stop();
+    const token = ++this.playbackToken;
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       await ctx.resume();
+    }
+    if (token !== this.playbackToken) {
+      return false;
     }
 
     const schedule = computeAudioSchedule(clips, startAtMs);
@@ -120,8 +133,16 @@ export class AudioPreviewController {
     for (const item of schedule) {
       const blob = audioBlobs.get(item.mediaId);
       if (blob && !decodedMap.has(item.mediaId)) {
-        decodedMap.set(item.mediaId, await this.getDecodedBuffer(ctx, item.mediaId, blob));
+        const decoded = await this.getDecodedBuffer(ctx, item.mediaId, blob);
+        if (token !== this.playbackToken) {
+          return false;
+        }
+        decodedMap.set(item.mediaId, decoded);
       }
+    }
+
+    if (token !== this.playbackToken) {
+      return false;
     }
 
     const now = ctx.currentTime + 0.03;
@@ -146,16 +167,22 @@ export class AudioPreviewController {
       source.start(whenSec, offsetSec, durationSec);
       this.activeSources.push(source);
     }
+
+    return true;
   }
 
   getCurrentTimeMs(): number {
     if (!this.running || !this.ctx) {
       return this.anchorPlayMs;
     }
-    return Math.max(0, this.anchorPlayMs + (this.ctx.currentTime - this.anchorCtxTime) * 1000);
+    return Math.max(
+      this.anchorPlayMs,
+      this.anchorPlayMs + (this.ctx.currentTime - this.anchorCtxTime) * 1000,
+    );
   }
 
   stop(): void {
+    this.playbackToken++;
     this.running = false;
     for (const src of this.activeSources) {
       try {

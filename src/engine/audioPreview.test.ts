@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { computeAudioSchedule } from './audioPreview';
+import { describe, expect, it, vi } from 'vitest';
+import { AudioPreviewController, computeAudioSchedule } from './audioPreview';
 import type { AudioClip } from '../types/project';
 
 describe('audioPreview schedule', () => {
@@ -60,5 +60,109 @@ describe('audioPreview schedule', () => {
       playDurationMs: 3500,
       clipLocalStartMs: 1500,
     });
+  });
+});
+
+describe('AudioPreviewController async cancellation & cache pruning', () => {
+  it('cancels pending start if stop() is called while decodeAudioData is awaiting', async () => {
+    let resolveDecode!: (buf: AudioBuffer) => void;
+    const decodePromise = new Promise<AudioBuffer>((res) => {
+      resolveDecode = res;
+    });
+    const sourceStartSpy = vi.fn();
+    const fakeCtx = {
+      state: 'running',
+      currentTime: 0,
+      destination: {},
+      resume: vi.fn(async () => {}),
+      decodeAudioData: vi.fn(() => decodePromise),
+      createBufferSource: vi.fn(() => ({
+        buffer: null,
+        connect: vi.fn(),
+        start: sourceStartSpy,
+        stop: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+      createGain: vi.fn(() => ({
+        gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
+        connect: vi.fn(),
+      })),
+      close: vi.fn(async () => {}),
+    };
+
+    const origAudioCtx = window.AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = vi.fn(() => fakeCtx);
+
+    try {
+      const ctrl = new AudioPreviewController();
+      const clip: AudioClip = {
+        id: 'c1',
+        mediaId: 'm1',
+        name: 'a.mp3',
+        sourceDurationMs: 5000,
+        trimStartMs: 0,
+        trimEndMs: 5000,
+        volume: 1,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+      };
+      const blob = { arrayBuffer: async () => new ArrayBuffer(8) } as unknown as Blob;
+      const startPromise = ctrl.start([clip], new Map([['m1', blob]]), 0);
+      ctrl.stop();
+      resolveDecode({ duration: 5 } as unknown as AudioBuffer);
+      await startPromise;
+
+      expect(sourceStartSpy).not.toHaveBeenCalled();
+    } finally {
+      window.AudioContext = origAudioCtx;
+    }
+  });
+
+  it('prunes removed mediaIds from decoded AudioBuffer cache', async () => {
+    const fakeCtx = {
+      state: 'running',
+      currentTime: 0,
+      destination: {},
+      resume: vi.fn(async () => {}),
+      decodeAudioData: vi.fn(async () => ({ duration: 5 }) as unknown as AudioBuffer),
+      createBufferSource: vi.fn(() => ({
+        buffer: null,
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+      createGain: vi.fn(() => ({
+        gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
+        connect: vi.fn(),
+      })),
+      close: vi.fn(async () => {}),
+    };
+    const origAudioCtx = window.AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = vi.fn(() => fakeCtx);
+
+    try {
+      const ctrl = new AudioPreviewController();
+      const clip: AudioClip = {
+        id: 'c1',
+        mediaId: 'm1',
+        name: 'a.mp3',
+        sourceDurationMs: 5000,
+        trimStartMs: 0,
+        trimEndMs: 5000,
+        volume: 1,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+      };
+      const blob = { arrayBuffer: async () => new ArrayBuffer(8) } as unknown as Blob;
+      await ctrl.start([clip], new Map([['m1', blob]]), 0);
+      ctrl.stop();
+
+      ctrl.pruneCache(new Set(['m2']));
+      await ctrl.start([clip], new Map([['m1', blob]]), 0);
+      expect(fakeCtx.decodeAudioData).toHaveBeenCalledTimes(2);
+    } finally {
+      window.AudioContext = origAudioCtx;
+    }
   });
 });

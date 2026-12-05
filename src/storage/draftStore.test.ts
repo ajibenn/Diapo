@@ -94,3 +94,16 @@ describe('draftStore & project state', () => {
     expect(state.photos.map((p) => p.id)).toEqual(['p2', 'p1']);
   });
 });
+
+  it('does not overwrite user edits when HYDRATE fires after mutation', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'SET_ASPECT_RATIO', aspectRatio: '16:9' });
+    const saved = {
+      ...createInitialProjectState(),
+      aspectRatio: '9:16' as const,
+      photos: [{ id: 'p1', mediaId: 'm1', name: 'old.jpg', durationMs: 3000, transitionAfter: 'none' as const }],
+    };
+    const next = projectReducer(state, { type: 'HYDRATE_IF_CLEAN', state: saved, hasUserMutated: true });
+    expect(next.aspectRatio).toBe('16:9');
+    expect(next.photos).toHaveLength(0);
+  });

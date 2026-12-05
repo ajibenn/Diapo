@@ -126,6 +126,7 @@ button:disabled {
 .preview-stage {
   flex: 1;
   min-height: 0;
+  container-type: size;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -150,22 +151,26 @@ button:disabled {
 
 .preview-frame.ratio-9-16 {
   aspect-ratio: 9 / 16;
-  height: 100%;
+  width: min(100cqw, calc(100cqh * 9 / 16));
+  height: auto;
 }
 
 .preview-frame.ratio-16-9 {
   aspect-ratio: 16 / 9;
-  width: 100%;
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  height: auto;
 }
 
 .preview-frame.ratio-1-1 {
   aspect-ratio: 1 / 1;
-  height: 100%;
+  width: min(100cqw, 100cqh);
+  height: auto;
 }
 
 .preview-canvas {
   width: 100%;
   height: 100%;
+  object-fit: contain;
   display: block;
 }
 
@@ -302,6 +307,7 @@ button:disabled {
 .photo-card.dragging {
   opacity: 0.65;
   transform: scale(1.06);
+  touch-action: none;
 }
 
 .photo-card.drop-target {

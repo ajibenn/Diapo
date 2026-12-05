@@ -117,6 +117,7 @@ export default function App({ onBusyChange }: AppProps) {
           <PhotoInspector
             photo={selectedPhoto}
             index={selectedPhotoIndex}
+            totalPhotos={state.photos.length}
             onSetDuration={(ms) => {
               markInteracted();
               setPhotoDuration(selectedPhoto.id, ms);
@@ -124,6 +125,10 @@ export default function App({ onBusyChange }: AppProps) {
             onApplyAll={(ms) => {
               markInteracted();
               applyDurationToAll(ms);
+            }}
+            onMove={(toIndex) => {
+              markInteracted();
+              reorderPhotos(selectedPhotoIndex, toIndex);
             }}
             onRemove={() => {
               markInteracted();

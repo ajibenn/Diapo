@@ -1,11 +1,13 @@
-import { Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Trash2, X } from 'lucide-react';
 import type { PhotoItem } from '../types/project';
 
 interface PhotoInspectorProps {
   photo: PhotoItem;
   index: number;
+  totalPhotos: number;
   onSetDuration: (durationMs: number) => void;
   onApplyAll: (durationMs: number) => void;
+  onMove: (toIndex: number) => void;
   onRemove: () => void;
   onClose: () => void;
 }
@@ -13,8 +15,10 @@ interface PhotoInspectorProps {
 export function PhotoInspector({
   photo,
   index,
+  totalPhotos,
   onSetDuration,
   onApplyAll,
+  onMove,
   onRemove,
   onClose,
 }: PhotoInspectorProps) {
@@ -41,6 +45,28 @@ export function PhotoInspector({
       </div>
 
       <div className="inspector-actions">
+        {totalPhotos > 1 && (
+          <>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={index === 0}
+              onClick={() => onMove(index - 1)}
+              aria-label="Déplacer à gauche"
+            >
+              <ArrowLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={index === totalPhotos - 1}
+              onClick={() => onMove(index + 1)}
+              aria-label="Déplacer à droite"
+            >
+              <ArrowRight size={14} />
+            </button>
+          </>
+        )}
         <button type="button" className="pill-btn" onClick={() => onApplyAll(photo.durationMs)}>
           Appliquer à toutes
         </button>

@@ -21,6 +21,12 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
+function yieldToEventLoop(ms = 0): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 export async function checkExportSupport(
   width: number,
   height: number,
@@ -159,10 +165,33 @@ export async function exportProjectToMp4({
   let videoEncoder: VideoEncoder | null = null;
   let audioEncoder: AudioEncoder | null = null;
 
+  const closeEncoders = () => {
+    try {
+      videoEncoder?.close();
+    } catch {
+      // Ignore already closed encoder
+    }
+    try {
+      audioEncoder?.close();
+    } catch {
+      // Ignore already closed encoder
+    }
+  };
+
+  const onAbort = () => {
+    closeEncoders();
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
   try {
     videoEncoder = new VideoEncoder({
       output: (chunk, meta) => {
-        muxer.addVideoChunk(chunk, meta);
+        if (signal?.aborted) return;
+        try {
+          muxer.addVideoChunk(chunk, meta);
+        } catch (err) {
+          encoderFailure = err instanceof Error ? err : new Error(String(err));
+        }
       },
       error: (err) => {
         encoderFailure = err instanceof Error ? err : new Error(String(err));
@@ -179,7 +208,12 @@ export async function exportProjectToMp4({
     if (audioBuffer) {
       audioEncoder = new AudioEncoder({
         output: (chunk, meta) => {
-          muxer.addAudioChunk(chunk, meta);
+          if (signal?.aborted) return;
+          try {
+            muxer.addAudioChunk(chunk, meta);
+          } catch (err) {
+            encoderFailure = err instanceof Error ? err : new Error(String(err));
+          }
         },
         error: (err) => {
           encoderFailure = err instanceof Error ? err : new Error(String(err));
@@ -221,12 +255,19 @@ export async function exportProjectToMp4({
       videoEncoder.encode(frame, { keyFrame: i % 60 === 0 });
       frame.close();
 
-      if (videoEncoder.encodeQueueSize > 8) {
-        await videoEncoder.flush();
+      while (videoEncoder.encodeQueueSize > 8) {
+        throwIfAborted(signal);
+        if (encoderFailure) throw encoderFailure;
+        await yieldToEventLoop(5);
+      }
+
+      if (i % 4 === 3) {
+        await yieldToEventLoop(0);
       }
       onProgress(((i + 1) / totalFrames) * videoProgressWeight);
     }
 
+    throwIfAborted(signal);
     await videoEncoder.flush();
     if (encoderFailure) throw encoderFailure;
 
@@ -236,6 +277,7 @@ export async function exportProjectToMp4({
       const left = audioBuffer.getChannelData(0);
       const right = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : left;
       const chunkSamples = 1024;
+      let chunkCounter = 0;
 
       for (let offset = 0; offset < totalSamples; offset += chunkSamples) {
         throwIfAborted(signal);
@@ -256,8 +298,21 @@ export async function exportProjectToMp4({
         });
         audioEncoder.encode(audioData);
         audioData.close();
+
+        while (audioEncoder.encodeQueueSize > 16) {
+          throwIfAborted(signal);
+          if (encoderFailure) throw encoderFailure;
+          await yieldToEventLoop(5);
+        }
+
+        chunkCounter++;
+        if (chunkCounter % 25 === 0) {
+          await yieldToEventLoop(0);
+        }
+        onProgress(0.9 + ((offset + count) / totalSamples) * 0.1);
       }
 
+      throwIfAborted(signal);
       await audioEncoder.flush();
       if (encoderFailure) throw encoderFailure;
     }
@@ -267,15 +322,7 @@ export async function exportProjectToMp4({
     onProgress(1);
     return new Blob([target.buffer], { type: 'video/mp4' });
   } finally {
-    try {
-      videoEncoder?.close();
-    } catch {
-      // Ignore already closed encoder
-    }
-    try {
-      audioEncoder?.close();
-    } catch {
-      // Ignore already closed encoder
-    }
+    signal?.removeEventListener('abort', onAbort);
+    closeEncoders();
   }
 }

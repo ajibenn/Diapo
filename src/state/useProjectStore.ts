@@ -33,6 +33,7 @@ export function createInitialProjectState(): ProjectState {
 
 export type ProjectAction =
   | { type: 'HYDRATE'; state: ProjectState }
+  | { type: 'HYDRATE_IF_CLEAN'; state: ProjectState; hasUserMutated: boolean }
   | { type: 'APPEND_PHOTOS'; photos: PhotoItem[] }
   | { type: 'REORDER_PHOTOS'; fromIndex: number; toIndex: number }
   | { type: 'SET_PHOTO_DURATION'; photoId: string; durationMs: number }
@@ -72,6 +73,8 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
   switch (action.type) {
     case 'HYDRATE':
       return action.state;
+    case 'HYDRATE_IF_CLEAN':
+      return action.hasUserMutated ? state : action.state;
     case 'APPEND_PHOTOS':
       return { ...state, photos: [...state.photos, ...action.photos] };
     case 'REORDER_PHOTOS':
@@ -148,6 +151,14 @@ export function useProjectStore() {
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const assetsRef = useRef(assets);
+  assetsRef.current = assets;
+  const hasMutatedRef = useRef(false);
+
+  const dispatchMutating = useCallback((action: ProjectAction) => {
+    hasMutatedRef.current = true;
+    dispatch(action);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,7 +166,7 @@ export function useProjectStore() {
       try {
         const saved = await loadProjectState();
         if (cancelled) return;
-        if (saved) {
+        if (saved && !hasMutatedRef.current) {
           const nextAssets = new Map<string, LoadedPhotoAsset>();
           const validPhotos: PhotoItem[] = [];
           for (const photo of saved.photos) {
@@ -179,7 +190,7 @@ export function useProjectStore() {
             validAudio.push(clip);
           }
 
-          if (cancelled) {
+          if (cancelled || hasMutatedRef.current) {
             for (const asset of nextAssets.values()) asset.bitmap.close();
             return;
           }
@@ -187,12 +198,13 @@ export function useProjectStore() {
           setAssets(nextAssets);
           setAudioBlobs(nextAudioBlobs);
           dispatch({
-            type: 'HYDRATE',
+            type: 'HYDRATE_IF_CLEAN',
             state: {
               ...saved,
               photos: validPhotos,
               audioClips: validAudio,
             },
+            hasUserMutated: hasMutatedRef.current,
           });
         }
       } catch {
@@ -210,12 +222,29 @@ export function useProjectStore() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated && !hasMutatedRef.current) return;
     const timer = window.setTimeout(() => {
       saveProjectState(state).catch(() => {});
     }, 150);
     return () => window.clearTimeout(timer);
   }, [state, hydrated]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      if (hydrated || hasMutatedRef.current) {
+        saveProjectState(stateRef.current).catch(() => {});
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [hydrated]);
 
   const addPhotos = useCallback(async (files: File[]) => {
     if (files.length === 0) return;
@@ -224,17 +253,23 @@ export function useProjectStore() {
 
     for (const file of files) {
       const mediaId = generateId();
-      await saveMediaBlob(mediaId, file);
-      const asset = await loadPhotoAsset(mediaId, file);
-      loadedEntries.push([mediaId, asset]);
-      newItems.push({
-        id: generateId(),
-        mediaId,
-        name: file.name || 'photo.jpg',
-        durationMs: DEFAULT_PHOTO_DURATION_MS,
-        transitionAfter: 'crossfade',
-      });
+      try {
+        const asset = await loadPhotoAsset(mediaId, file);
+        await saveMediaBlob(mediaId, file);
+        loadedEntries.push([mediaId, asset]);
+        newItems.push({
+          id: generateId(),
+          mediaId,
+          name: file.name || 'photo.jpg',
+          durationMs: DEFAULT_PHOTO_DURATION_MS,
+          transitionAfter: 'crossfade',
+        });
+      } catch {
+        // Skip unreadable/corrupted image without leaving orphan blob
+      }
     }
+
+    if (newItems.length === 0) return;
 
     setAssets((prev) => {
       const next = new Map(prev);
@@ -243,32 +278,37 @@ export function useProjectStore() {
       }
       return next;
     });
-    dispatch({ type: 'APPEND_PHOTOS', photos: newItems });
-  }, []);
+    dispatchMutating({ type: 'APPEND_PHOTOS', photos: newItems });
+    const nextState: ProjectState = {
+      ...stateRef.current,
+      photos: [...stateRef.current.photos, ...newItems],
+    };
+    saveProjectState(nextState).catch(() => {});
+  }, [dispatchMutating]);
 
   const reorderPhotos = useCallback((fromIndex: number, toIndex: number) => {
-    dispatch({ type: 'REORDER_PHOTOS', fromIndex, toIndex });
-  }, []);
+    dispatchMutating({ type: 'REORDER_PHOTOS', fromIndex, toIndex });
+  }, [dispatchMutating]);
 
   const setPhotoDuration = useCallback((photoId: string, durationMs: number) => {
-    dispatch({ type: 'SET_PHOTO_DURATION', photoId, durationMs });
-  }, []);
+    dispatchMutating({ type: 'SET_PHOTO_DURATION', photoId, durationMs });
+  }, [dispatchMutating]);
 
   const applyDurationToAll = useCallback((durationMs: number) => {
-    dispatch({ type: 'APPLY_DURATION_ALL', durationMs });
-  }, []);
+    dispatchMutating({ type: 'APPLY_DURATION_ALL', durationMs });
+  }, [dispatchMutating]);
 
   const removePhoto = useCallback((photoId: string) => {
     const target = stateRef.current.photos.find((p) => p.id === photoId);
-    dispatch({ type: 'REMOVE_PHOTO', photoId });
+    dispatchMutating({ type: 'REMOVE_PHOTO', photoId });
     if (target) {
       const stillUsed = stateRef.current.photos.some(
         (p) => p.id !== photoId && p.mediaId === target.mediaId,
       );
       if (!stillUsed) {
+        const existing = assetsRef.current.get(target.mediaId);
+        existing?.bitmap.close();
         setAssets((prev) => {
-          const existing = prev.get(target.mediaId);
-          existing?.bitmap.close();
           const next = new Map(prev);
           next.delete(target.mediaId);
           return next;
@@ -276,15 +316,15 @@ export function useProjectStore() {
         deleteMediaBlob(target.mediaId).catch(() => {});
       }
     }
-  }, []);
+  }, [dispatchMutating]);
 
   const setTransition = useCallback((photoId: string, transition: TransitionType) => {
-    dispatch({ type: 'SET_TRANSITION', photoId, transition });
-  }, []);
+    dispatchMutating({ type: 'SET_TRANSITION', photoId, transition });
+  }, [dispatchMutating]);
 
   const applyTransitionToAll = useCallback((transition: TransitionType) => {
-    dispatch({ type: 'APPLY_TRANSITION_ALL', transition });
-  }, []);
+    dispatchMutating({ type: 'APPLY_TRANSITION_ALL', transition });
+  }, [dispatchMutating]);
 
   const addAudioClips = useCallback(async (files: File[]) => {
     if (files.length === 0) return;
@@ -293,22 +333,28 @@ export function useProjectStore() {
 
     for (const file of files) {
       const mediaId = generateId();
-      await saveMediaBlob(mediaId, file);
-      const { durationMs } = await decodeAudioMetadata(file);
-      const safeFade = Math.min(DEFAULT_AUDIO_FADE_MS, Math.floor(durationMs / 3));
-      blobEntries.push([mediaId, file]);
-      newClips.push({
-        id: generateId(),
-        mediaId,
-        name: file.name || 'musique.mp3',
-        sourceDurationMs: durationMs,
-        trimStartMs: 0,
-        trimEndMs: durationMs,
-        volume: 1,
-        fadeInMs: safeFade,
-        fadeOutMs: safeFade,
-      });
+      try {
+        const { durationMs } = await decodeAudioMetadata(file);
+        await saveMediaBlob(mediaId, file);
+        const safeFade = Math.min(DEFAULT_AUDIO_FADE_MS, Math.floor(durationMs / 3));
+        blobEntries.push([mediaId, file]);
+        newClips.push({
+          id: generateId(),
+          mediaId,
+          name: file.name || 'musique.mp3',
+          sourceDurationMs: durationMs,
+          trimStartMs: 0,
+          trimEndMs: durationMs,
+          volume: 1,
+          fadeInMs: safeFade,
+          fadeOutMs: safeFade,
+        });
+      } catch {
+        // Skip unsupported/corrupted audio file
+      }
     }
+
+    if (newClips.length === 0) return;
 
     setAudioBlobs((prev) => {
       const next = new Map(prev);
@@ -317,26 +363,31 @@ export function useProjectStore() {
       }
       return next;
     });
-    dispatch({ type: 'APPEND_AUDIO_CLIPS', clips: newClips });
-  }, []);
+    dispatchMutating({ type: 'APPEND_AUDIO_CLIPS', clips: newClips });
+    const nextState: ProjectState = {
+      ...stateRef.current,
+      audioClips: [...stateRef.current.audioClips, ...newClips],
+    };
+    saveProjectState(nextState).catch(() => {});
+  }, [dispatchMutating]);
 
   const updateAudioClip = useCallback(
     (
       clipId: string,
       patch: Partial<Pick<AudioClip, 'trimStartMs' | 'trimEndMs' | 'volume' | 'fadeInMs' | 'fadeOutMs'>>,
     ) => {
-      dispatch({ type: 'UPDATE_AUDIO_CLIP', clipId, patch });
+      dispatchMutating({ type: 'UPDATE_AUDIO_CLIP', clipId, patch });
     },
-    [],
+    [dispatchMutating],
   );
 
   const reorderAudioClips = useCallback((fromIndex: number, toIndex: number) => {
-    dispatch({ type: 'REORDER_AUDIO_CLIPS', fromIndex, toIndex });
-  }, []);
+    dispatchMutating({ type: 'REORDER_AUDIO_CLIPS', fromIndex, toIndex });
+  }, [dispatchMutating]);
 
   const removeAudioClip = useCallback((clipId: string) => {
     const target = stateRef.current.audioClips.find((c) => c.id === clipId);
-    dispatch({ type: 'REMOVE_AUDIO_CLIP', clipId });
+    dispatchMutating({ type: 'REMOVE_AUDIO_CLIP', clipId });
     if (target) {
       const stillUsed = stateRef.current.audioClips.some(
         (c) => c.id !== clipId && c.mediaId === target.mediaId,
@@ -350,27 +401,25 @@ export function useProjectStore() {
         deleteMediaBlob(target.mediaId).catch(() => {});
       }
     }
-  }, []);
+  }, [dispatchMutating]);
 
   const setAspectRatio = useCallback((aspectRatio: AspectRatio) => {
-    dispatch({ type: 'SET_ASPECT_RATIO', aspectRatio });
-  }, []);
+    dispatchMutating({ type: 'SET_ASPECT_RATIO', aspectRatio });
+  }, [dispatchMutating]);
 
   const setFitMode = useCallback((fitMode: FitMode) => {
-    dispatch({ type: 'SET_FIT_MODE', fitMode });
-  }, []);
+    dispatchMutating({ type: 'SET_FIT_MODE', fitMode });
+  }, [dispatchMutating]);
 
   const resetProject = useCallback(async () => {
-    setAssets((prev) => {
-      for (const asset of prev.values()) {
-        asset.bitmap.close();
-      }
-      return new Map();
-    });
+    for (const asset of assetsRef.current.values()) {
+      asset.bitmap.close();
+    }
+    setAssets(new Map());
     setAudioBlobs(new Map());
-    dispatch({ type: 'RESET' });
+    dispatchMutating({ type: 'RESET' });
     await clearDraftStorage();
-  }, []);
+  }, [dispatchMutating]);
 
   return {
     state,
