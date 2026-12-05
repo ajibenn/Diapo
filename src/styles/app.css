@@ -317,13 +317,29 @@ button:disabled {
 }
 
 .photo-card.dragging {
-  opacity: 0.65;
-  transform: scale(1.06);
+  opacity: 0.25;
+  border-style: dashed;
+  border-color: var(--accent);
   touch-action: none;
 }
 
 .photo-card.drop-target {
-  border-color: #f4f4f5;
+  border-color: var(--accent);
+  transform: scale(1.06);
+}
+
+.drag-ghost {
+  position: fixed;
+  width: 72px;
+  height: 72px;
+  transform: translate(-50%, -50%) scale(1.08);
+  border-radius: 12px;
+  border: 2px solid var(--accent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 50;
+  background: var(--surface);
 }
 
 .thumb-canvas {

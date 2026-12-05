@@ -62,12 +62,13 @@ export function PhotoTimeline({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
-  const dragStartRef = useRef<{ index: number; x: number; y: number } | null>(null);
+  const dragStartRef = useRef<{ index: number; startX: number; startY: number; x: number; y: number } | null>(null);
   const draggingIndexRef = useRef<number | null>(null);
   const suppressNextClickRef = useRef(false);
 
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
 
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
@@ -101,13 +102,21 @@ export function PhotoTimeline({
     suppressNextClickRef.current = false;
     const target = e.currentTarget;
     const pointerId = e.pointerId;
-    dragStartRef.current = { index, x: e.clientX, y: e.clientY };
+    dragStartRef.current = {
+      index,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+    };
 
     longPressTimerRef.current = window.setTimeout(() => {
+      const current = dragStartRef.current;
       draggingIndexRef.current = index;
       suppressNextClickRef.current = true;
       setDraggingIndex(index);
       setHoverIndex(index);
+      setDragPos({ x: current?.x ?? e.clientX, y: current?.y ?? e.clientY });
       try {
         target.setPointerCapture(pointerId);
       } catch {
@@ -119,17 +128,25 @@ export function PhotoTimeline({
   const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (draggingIndexRef.current === null) {
       if (dragStartRef.current) {
-        const dx = Math.abs(e.clientX - dragStartRef.current.x);
-        const dy = Math.abs(e.clientY - dragStartRef.current.y);
+        const dx = Math.abs(e.clientX - dragStartRef.current.startX);
+        const dy = Math.abs(e.clientY - dragStartRef.current.startY);
         if (dx > 8 || dy > 8) {
           clearLongPress();
           dragStartRef.current = null;
+        } else {
+          dragStartRef.current.x = e.clientX;
+          dragStartRef.current.y = e.clientY;
         }
       }
       return;
     }
 
-    const elem = document.elementFromPoint(e.clientX, e.clientY);
+    setDragPos({ x: e.clientX, y: e.clientY });
+
+    const elem =
+      typeof document.elementFromPoint === 'function'
+        ? document.elementFromPoint(e.clientX, e.clientY)
+        : null;
     const itemEl = elem?.closest('[data-photo-index]') as HTMLElement | null;
     if (itemEl) {
       const idx = Number(itemEl.dataset.photoIndex);
@@ -148,6 +165,7 @@ export function PhotoTimeline({
     draggingIndexRef.current = null;
     setDraggingIndex(null);
     setHoverIndex(null);
+    setDragPos(null);
     dragStartRef.current = null;
   };
 
@@ -238,6 +256,22 @@ export function PhotoTimeline({
           );
         })}
       </div>
+
+      {draggingIndex !== null && dragPos !== null && photos[draggingIndex] && (
+        <div
+          className="drag-ghost"
+          style={{ left: `${dragPos.x}px`, top: `${dragPos.y}px` }}
+          aria-hidden="true"
+        >
+          <PhotoThumb
+            asset={assets.get(photos[draggingIndex].mediaId)}
+            name={photos[draggingIndex].name}
+          />
+          <span className="photo-badge">
+            {(photos[draggingIndex].durationMs / 1000).toFixed(1)}s
+          </span>
+        </div>
+      )}
     </section>
   );
 }
