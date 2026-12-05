@@ -10,6 +10,7 @@ import {
 interface AudioTrackProps {
   clips: AudioClip[];
   photoTrackDurationMs: number;
+  loopPhotos: boolean;
   onAddAudioClips: (files: File[]) => Promise<void>;
   onUpdateClip: (
     clipId: string,
@@ -29,6 +30,7 @@ function formatSec(ms: number): string {
 export function AudioTrack({
   clips,
   photoTrackDurationMs,
+  loopPhotos,
   onAddAudioClips,
   onUpdateClip,
   onReorderClips,
@@ -53,7 +55,11 @@ export function AudioTrack({
           <Music size={14} /> Musique ({formatSec(audioTotalMs)})
         </span>
         {extraBlackMs > 0 && (
-          <span className="black-tail-badge">+{formatSec(extraBlackMs)} sur fond noir</span>
+          <span className="black-tail-badge">
+            {loopPhotos
+              ? `Photos en boucle (+${formatSec(extraBlackMs)})`
+              : `+${formatSec(extraBlackMs)} sur fond noir`}
+          </span>
         )}
       </div>
 

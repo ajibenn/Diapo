@@ -93,7 +93,6 @@ describe('draftStore & project state', () => {
     state = projectReducer(state, { type: 'REMOVE_PHOTO', photoId: 'p3' });
     expect(state.photos.map((p) => p.id)).toEqual(['p2', 'p1']);
   });
-});
 
   it('does not overwrite user edits when HYDRATE fires after mutation', () => {
     let state = createInitialProjectState();
@@ -107,3 +106,24 @@ describe('draftStore & project state', () => {
     expect(next.aspectRatio).toBe('16:9');
     expect(next.photos).toHaveLength(0);
   });
+
+  it('toggles loopPhotos and safely defaults missing loopPhotos on older saved drafts', () => {
+    let state = createInitialProjectState();
+    expect(state.loopPhotos).toBe(false);
+    state = projectReducer(state, { type: 'SET_LOOP_PHOTOS', loopPhotos: true });
+    expect(state.loopPhotos).toBe(true);
+
+    const legacySaved = {
+      aspectRatio: '9:16' as const,
+      fitMode: 'blur-fit' as const,
+      photos: [],
+      audioClips: [],
+    } as unknown as ProjectState;
+    const hydrated = projectReducer(createInitialProjectState(), {
+      type: 'HYDRATE_IF_CLEAN',
+      state: legacySaved,
+      hasUserMutated: false,
+    });
+    expect(hydrated.loopPhotos).toBe(false);
+  });
+});

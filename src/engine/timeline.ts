@@ -41,15 +41,25 @@ export function getTotalDuration(state: ProjectState): number {
   return Math.max(getPhotoTrackDuration(state.photos), getAudioTrackDuration(state.audioClips));
 }
 
-export function resolveFrameAtTime(photos: PhotoItem[], timeMs: number): ResolvedFrame {
+export function resolveFrameAtTime(
+  photos: PhotoItem[],
+  timeMs: number,
+  loopPhotos = false,
+): ResolvedFrame {
   if (photos.length === 0) {
     return { kind: 'empty' };
   }
   const totalPhotoMs = getPhotoTrackDuration(photos);
-  if (timeMs >= totalPhotoMs) {
+  if (totalPhotoMs <= 0) {
     return { kind: 'black' };
   }
-  const t = Math.max(0, timeMs);
+  let t = Math.max(0, timeMs);
+  if (t >= totalPhotoMs) {
+    if (!loopPhotos) {
+      return { kind: 'black' };
+    }
+    t = t % totalPhotoMs;
+  }
 
   let cursorStart = 0;
   for (let i = 0; i < photos.length; i++) {

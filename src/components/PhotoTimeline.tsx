@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, Plus } from 'lucide-react';
+import { ArrowLeftRight, Plus, Repeat } from 'lucide-react';
 import type { LoadedPhotoAsset, PhotoItem, TransitionType } from '../types/project';
 
 interface PhotoTimelineProps {
   photos: PhotoItem[];
   assets: Map<string, LoadedPhotoAsset>;
+  loopPhotos: boolean;
   selectedPhotoId: string | null;
   activeTransitionPhotoId: string | null;
   onAddPhotos: (files: File[]) => Promise<void>;
+  onToggleLoopPhotos: (loop: boolean) => void;
   onSelectPhoto: (photoId: string) => void;
   onSelectTransition: (photoId: string) => void;
   onReorderPhotos: (fromIndex: number, toIndex: number) => void;
@@ -48,9 +50,11 @@ function PhotoThumb({ asset, name }: { asset?: LoadedPhotoAsset; name: string })
 export function PhotoTimeline({
   photos,
   assets,
+  loopPhotos,
   selectedPhotoId,
   activeTransitionPhotoId,
   onAddPhotos,
+  onToggleLoopPhotos,
   onSelectPhoto,
   onSelectTransition,
   onReorderPhotos,
@@ -151,7 +155,21 @@ export function PhotoTimeline({
     <section className="timeline-section" aria-label="Timeline des photos">
       <div className="section-header">
         <span className="section-title">Photos ({photos.length})</span>
-        {photos.length > 1 && <span className="section-hint">Maintenir pour glisser</span>}
+        <div className="section-header-right">
+          {photos.length > 1 && <span className="section-hint">Maintenir pour glisser</span>}
+          {photos.length > 0 && (
+            <button
+              type="button"
+              className={`pill-btn loop-btn ${loopPhotos ? 'active' : ''}`}
+              aria-pressed={loopPhotos}
+              onClick={() => onToggleLoopPhotos(!loopPhotos)}
+              title="Répéter les photos jusqu'à la fin de la musique"
+            >
+              <Repeat size={13} />
+              <span>Boucler</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div ref={stripRef} className="timeline-strip">

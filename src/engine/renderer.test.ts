@@ -116,4 +116,20 @@ describe('renderer & mediaLoader', () => {
       expect(ctx.drawImage).toHaveBeenCalled();
     }
   });
+
+  it('loops back to first photo after photo track ends when loopPhotos is true', () => {
+    const ctx = createMockCtx();
+    const state = {
+      aspectRatio: '9:16' as const,
+      fitMode: 'blur-fit' as const,
+      loopPhotos: true,
+      photos: [
+        { id: 'p1', mediaId: 'm1', name: '1.jpg', durationMs: 3000, transitionAfter: 'none' as const },
+      ],
+      audioClips: [],
+    };
+    const assets = new Map([['m1', createFakeAsset('m1')]]);
+    renderFrame(ctx as unknown as CanvasRenderingContext2D, state, 4000, assets);
+    expect(ctx.drawImage).toHaveBeenCalled();
+  });
 });

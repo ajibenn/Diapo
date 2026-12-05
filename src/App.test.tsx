@@ -11,10 +11,12 @@ const mockSetTransition = vi.fn();
 const mockApplyTransitionToAll = vi.fn();
 const mockRemovePhoto = vi.fn();
 const mockResetProject = vi.fn(async () => {});
+const mockSetLoopPhotos = vi.fn();
 
 let mockState: ProjectState = {
   aspectRatio: '9:16',
   fitMode: 'blur-fit',
+  loopPhotos: false,
   photos: [],
   audioClips: [],
 };
@@ -38,6 +40,7 @@ vi.mock('./state/useProjectStore', () => ({
     removeAudioClip: vi.fn(),
     setAspectRatio: vi.fn(),
     setFitMode: vi.fn(),
+    setLoopPhotos: mockSetLoopPhotos,
     resetProject: mockResetProject,
   }),
 }));
@@ -102,7 +105,39 @@ describe('App editor UI', () => {
     expect(screen.getByRole('button', { name: /Glissé gauche/i })).toBeInTheDocument();
 
     const cutToPhotosBtn = screen.getByRole('button', { name: /Couper à la fin des photos/i });
+    expect(cutToPhotosBtn).toBeInTheDocument();
     fireEvent.click(cutToPhotosBtn);
     expect(mockUpdateAudioClip).toHaveBeenCalledWith('a1', { trimEndMs: 5400 });
+  });
+
+  it('toggles loopPhotos and displays loop indicator when music exceeds photos', () => {
+    mockState = {
+      aspectRatio: '9:16',
+      fitMode: 'blur-fit',
+      loopPhotos: true,
+      photos: [
+        { id: 'p1', mediaId: 'm1', name: 'un.jpg', durationMs: 3000, transitionAfter: 'none' },
+      ],
+      audioClips: [
+        {
+          id: 'a1',
+          mediaId: 'au1',
+          name: 'musique.mp3',
+          sourceDurationMs: 10000,
+          trimStartMs: 0,
+          trimEndMs: 10000,
+          volume: 1,
+          fadeInMs: 1500,
+          fadeOutMs: 1500,
+        },
+      ],
+    };
+
+    render(<App />);
+    const loopBtn = screen.getByRole('button', { name: /Boucler/i });
+    expect(loopBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(loopBtn);
+    expect(mockSetLoopPhotos).toHaveBeenCalledWith(false);
+    expect(screen.getByText(/Photos en boucle/i)).toBeInTheDocument();
   });
 });

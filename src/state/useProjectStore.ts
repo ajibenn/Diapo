@@ -26,6 +26,7 @@ export function createInitialProjectState(): ProjectState {
   return {
     aspectRatio: '9:16',
     fitMode: 'blur-fit',
+    loopPhotos: false,
     photos: [],
     audioClips: [],
   };
@@ -51,6 +52,7 @@ export type ProjectAction =
   | { type: 'REMOVE_AUDIO_CLIP'; clipId: string }
   | { type: 'SET_ASPECT_RATIO'; aspectRatio: AspectRatio }
   | { type: 'SET_FIT_MODE'; fitMode: FitMode }
+  | { type: 'SET_LOOP_PHOTOS'; loopPhotos: boolean }
   | { type: 'RESET' };
 
 function moveItem<T>(list: T[], fromIndex: number, toIndex: number): T[] {
@@ -72,9 +74,11 @@ function moveItem<T>(list: T[], fromIndex: number, toIndex: number): T[] {
 export function projectReducer(state: ProjectState, action: ProjectAction): ProjectState {
   switch (action.type) {
     case 'HYDRATE':
-      return action.state;
+      return { ...action.state, loopPhotos: Boolean(action.state.loopPhotos) };
     case 'HYDRATE_IF_CLEAN':
-      return action.hasUserMutated ? state : action.state;
+      return action.hasUserMutated
+        ? state
+        : { ...action.state, loopPhotos: Boolean(action.state.loopPhotos) };
     case 'APPEND_PHOTOS':
       return { ...state, photos: [...state.photos, ...action.photos] };
     case 'REORDER_PHOTOS':
@@ -131,6 +135,8 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return { ...state, aspectRatio: action.aspectRatio };
     case 'SET_FIT_MODE':
       return { ...state, fitMode: action.fitMode };
+    case 'SET_LOOP_PHOTOS':
+      return { ...state, loopPhotos: action.loopPhotos };
     case 'RESET':
       return createInitialProjectState();
   }
@@ -411,6 +417,10 @@ export function useProjectStore() {
     dispatchMutating({ type: 'SET_FIT_MODE', fitMode });
   }, [dispatchMutating]);
 
+  const setLoopPhotos = useCallback((loopPhotos: boolean) => {
+    dispatchMutating({ type: 'SET_LOOP_PHOTOS', loopPhotos });
+  }, [dispatchMutating]);
+
   const resetProject = useCallback(async () => {
     for (const asset of assetsRef.current.values()) {
       asset.bitmap.close();
@@ -439,6 +449,7 @@ export function useProjectStore() {
     removeAudioClip,
     setAspectRatio,
     setFitMode,
+    setLoopPhotos,
     resetProject,
   };
 }

@@ -76,7 +76,7 @@ export function renderFrame(
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, width, height);
 
-  const frame = resolveFrameAtTime(state.photos, timeMs);
+  const frame = resolveFrameAtTime(state.photos, timeMs, state.loopPhotos);
   if (frame.kind === 'empty' || frame.kind === 'black') {
     return;
   }

@@ -31,6 +31,7 @@ export default function App({ onBusyChange }: AppProps) {
     removeAudioClip,
     setAspectRatio,
     setFitMode,
+    setLoopPhotos,
     resetProject,
   } = useProjectStore();
 
@@ -93,11 +94,16 @@ export default function App({ onBusyChange }: AppProps) {
         <PhotoTimeline
           photos={state.photos}
           assets={assets}
+          loopPhotos={state.loopPhotos}
           selectedPhotoId={selectedPhotoId}
           activeTransitionPhotoId={transitionPhotoId}
           onAddPhotos={async (files) => {
             markInteracted();
             await addPhotos(files);
+          }}
+          onToggleLoopPhotos={(loop) => {
+            markInteracted();
+            setLoopPhotos(loop);
           }}
           onSelectPhoto={(id) => {
             setTransitionPhotoId(null);
@@ -157,6 +163,7 @@ export default function App({ onBusyChange }: AppProps) {
         <AudioTrack
           clips={state.audioClips}
           photoTrackDurationMs={photoTrackDurationMs}
+          loopPhotos={state.loopPhotos}
           onAddAudioClips={async (files) => {
             markInteracted();
             await addAudioClips(files);

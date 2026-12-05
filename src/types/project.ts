@@ -35,6 +35,7 @@ export interface AudioClip {
 export interface ProjectState {
   aspectRatio: AspectRatio;
   fitMode: FitMode;
+  loopPhotos: boolean;
   photos: PhotoItem[];
   audioClips: AudioClip[];
 }

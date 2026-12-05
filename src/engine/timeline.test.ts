@@ -66,4 +66,17 @@ describe('timeline engine', () => {
     expect(computeAudioGain(clip, 5250)).toBeCloseTo(0.4, 2);
     expect(computeAudioGain(clip, 6000)).toBeCloseTo(0, 4);
   });
+
+  it('loops photos modulo photoTrackDuration when loopPhotos is true and returns black if empty', () => {
+    const photos = [
+      { id: '1', mediaId: 'm1', name: 'a.jpg', durationMs: 3000, transitionAfter: 'crossfade' as const },
+      { id: '2', mediaId: 'm2', name: 'b.jpg', durationMs: 3000, transitionAfter: 'none' as const },
+    ];
+    // photoTrackDuration = 5400ms; at 6400ms looped time = 1000ms -> photo 0
+    expect(resolveFrameAtTime(photos, 6400, true)).toEqual({ kind: 'single', photoIndex: 0 });
+    // at 9400ms looped time = 4000ms -> photo 1
+    expect(resolveFrameAtTime(photos, 9400, true)).toEqual({ kind: 'single', photoIndex: 1 });
+    // empty photos never divides/mods by 0
+    expect(resolveFrameAtTime([], 2000, true)).toEqual({ kind: 'empty' });
+  });
 });

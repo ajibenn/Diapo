@@ -14,7 +14,7 @@ L'utilisateur final n'a pas trouvé d'application existante correspondant simple
 - **Timeline photo tactile** : ajouter plusieurs photos depuis la galerie, les réorganiser librement par glisser-déposer.
 - **Contrôle du rythme** : régler la durée d'affichage de chaque photo (et pouvoir appliquer une durée à toutes les photos en un geste).
 - **Transitions variées** : choisir parmi plusieurs styles de transition entre chaque paire de photos (avec option « Appliquer à toutes »).
-- **Piste musique séquentielle** : ajouter une ou plusieurs musiques à la suite depuis le téléphone, découper (cut) le début et la fin de chaque morceau, régler le volume et appliquer un fondu d'entrée / sortie vers `0 %`. Si la musique dépasse les photos, elle continue sur fond noir.
+- **Piste musique séquentielle** : ajouter une ou plusieurs musiques à la suite depuis le téléphone, découper (cut) le début et la fin de chaque morceau, régler le volume et appliquer un fondu d'entrée / sortie vers `0 %`. Si la musique dépasse les photos, possibilité de **boucler les photos jusqu'à la fin de la musique** ou de laisser un fond noir.
 - **Aperçu fidèle à tout moment** : lecture fluide et synchronisée (images + transitions + musique) directement dans l'éditeur avant d'exporter.
 - **Export vidéo réel en local** : générer un fichier MP4 (vidéo + audio) directement sur le téléphone, prêt à être enregistré ou partagé.
 - **Mises à jour automatiques à distance** : chaque ouverture récupère silencieusement la dernière version publiée.
@@ -105,7 +105,7 @@ L'interface tient sur un écran principal unique, sombre et épuré, pensé pour
   - **Découpe (cut) début et fin** : curseurs visuels pour ne garder que l'extrait voulu ou le couper exactement à la fin des photos.
   - **Fondus audio** : fondu d'entrée et **fondu de sortie vers `0 %`** activables/réglables (`1,5 s` par défaut).
   - Réglage du **volume**, réorganisation (si plusieurs morceaux) et suppression.
-- **Règle de durée totale** : la durée du montage est `max(durée des photos, durée totale de la piste audio)`. Si la musique continue après la dernière photo, la vidéo bascule sur un **fond noir** jusqu'à la fin de la piste audio.
+- **Règle de durée totale** : la durée du montage est `max(durée des photos, durée totale de la piste audio)`. Si la musique continue après la dernière photo, la vidéo bascule par défaut sur un **fond noir** jusqu'à la fin de la piste audio, ou **boucle les photos** en continu si l'option **Boucler** est activée sur la timeline.
 
 ### Modale d'export
 - Progression claire en pourcentage (`Encodage en cours… 42 %`) avec possibilité d'**Annuler** proprement à tout moment.
@@ -122,7 +122,7 @@ L'interface tient sur un écran principal unique, sombre et épuré, pensé pour
 - **Gestion mémoire des images** : lors de l'import, chaque photo est décodée (avec respect de l'orientation EXIF) et mise en cache dans une résolution adaptée à l'export (`max 1920 px` sur le grand côté) afin d'éviter toute saturation mémoire sur mobile.
 
 ### Moteur de rendu partagé (`renderFrame`)
-- Une fonction pure et déterministe `renderFrame(ctx, timelineState, timeMs, assets)` dessine n'importe quel instant `t` sur un Canvas 2D (image courante, image suivante, progression de transition, cadrage fond flouté ou recadré). Pour tout instant `t` dépassant la durée totale des photos (lorsque la piste audio continue plus longtemps), `renderFrame` affiche un **écran noir**.
+- Une fonction pure et déterministe `renderFrame(ctx, timelineState, timeMs, assets)` dessine n'importe quel instant `t` sur un Canvas 2D (image courante, image suivante, progression de transition, cadrage fond flouté ou recadré). Pour tout instant `t` dépassant la durée totale des photos (lorsque la piste audio continue plus longtemps), `renderFrame` affiche un **écran noir** (ou boucle sur les photos via `t % duréePhotos` si `loopPhotos` est activé).
 - **Aperçu temps réel** : boucle `requestAnimationFrame` pilotée par l'horloge haute précision de `AudioContext` lorsque la piste audio est présente (ou `performance.now()` sans musique), garantissant une synchronisation exacte.
 - **Export vidéo** : la même fonction `renderFrame` est appelée image par image à pas fixe (`1 / 30 s`) pour produire exactement le même rendu que l'aperçu.
 
