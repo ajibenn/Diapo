@@ -90,4 +90,34 @@ describe('autoTransitions analyzer & selector', () => {
       expect(assigned[i]).not.toBe(assigned[i - 1]);
     }
   });
+
+  it('spaces strong effects across multi-photo warm/scene sequences via suggestTransitions', () => {
+    const strong = new Set(['iris-heart', 'iris-star', 'iris-diamond', 'iris-hexagon', 'spin', 'flip', 'curtain']);
+    const photos: PhotoItem[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `p${i}`,
+      mediaId: `m${i}`,
+      name: `${i}.jpg`,
+      durationMs: 3000,
+      transitionAfter: 'crossfade',
+    }));
+    const assets = new Map<string, LoadedPhotoAsset>();
+    for (let i = 0; i < 6; i++) {
+      assets.set(`m${i}`, {
+        mediaId: `m${i}`,
+        bitmap: { width: i % 2 === 0 ? 1080 : 1920, height: i % 2 === 0 ? 1920 : 1080 } as unknown as ImageBitmap,
+        blurredBg: {} as HTMLCanvasElement,
+        width: i % 2 === 0 ? 1080 : 1920,
+        height: i % 2 === 0 ? 1920 : 1080,
+      });
+    }
+    const map = suggestTransitions(photos, assets);
+    const seq = photos.slice(0, -1).map((p) => map[p.id]);
+    for (let i = 1; i < seq.length; i++) {
+      expect(seq[i]).not.toBe(seq[i - 1]);
+      if (strong.has(seq[i])) {
+        expect(strong.has(seq[i - 1])).toBe(false);
+        if (i >= 2) expect(strong.has(seq[i - 2])).toBe(false);
+      }
+    }
+  });
 });

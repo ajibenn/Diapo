@@ -124,13 +124,18 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         ...state,
         photos: state.photos.map((p) => ({ ...p, transitionAfter: action.transition })),
       };
-    case 'APPLY_TRANSITIONS_MAP':
+    case 'APPLY_TRANSITIONS_MAP': {
+      const changed = state.photos.some(
+        (p) => action.map[p.id] && action.map[p.id] !== p.transitionAfter,
+      );
+      if (!changed) return state;
       return {
         ...state,
         photos: state.photos.map((p) =>
           action.map[p.id] ? { ...p, transitionAfter: action.map[p.id] } : p,
         ),
       };
+    }
     case 'APPEND_AUDIO_CLIPS':
       return { ...state, audioClips: [...state.audioClips, ...action.clips] };
     case 'UPDATE_AUDIO_CLIP':

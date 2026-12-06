@@ -105,7 +105,7 @@ function drawBlurredPhoto(
   const downScale = Math.max(0.035, 1 - blurFactor * 0.94);
   const tinyW = Math.max(8, Math.round(width * downScale));
   const tinyH = Math.max(8, Math.round(height * downScale));
-  const tiny = getTinyCanvas(tinyW, tinyH);
+  const tiny = getTinyCanvas(width, height);
   const tCtx = tiny?.getContext('2d') ?? null;
 
   if (scratch && sCtx && tiny && tCtx) {
@@ -115,13 +115,13 @@ function drawBlurredPhoto(
 
     tCtx.imageSmoothingEnabled = true;
     tCtx.imageSmoothingQuality = 'high';
-    tCtx.clearRect(0, 0, tinyW, tinyH);
-    tCtx.drawImage(scratch, 0, 0, tinyW, tinyH);
+    tCtx.clearRect(0, 0, tinyW + 2, tinyH + 2);
+    tCtx.drawImage(scratch, 0, 0, width, height, 0, 0, tinyW, tinyH);
 
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(tiny, 0, 0, width, height);
+    ctx.drawImage(tiny, 0, 0, tinyW, tinyH, 0, 0, width, height);
     ctx.restore();
     return;
   }
@@ -129,7 +129,7 @@ function drawBlurredPhoto(
   drawPhotoFitted(ctx, asset, fitMode, width, height);
 }
 
-function traceIrisPath(
+export function traceIrisPath(
   ctx: CanvasRenderingContext2D,
   type: Extract<
     TransitionType,
@@ -137,15 +137,20 @@ function traceIrisPath(
   >,
   cx: number,
   cy: number,
-  radius: number,
+  width: number,
+  height: number,
+  eased: number,
 ): void {
+  const diag = Math.hypot(width, height);
   ctx.beginPath();
   switch (type) {
     case 'iris-circle': {
+      const radius = Math.max(0.5, diag * 0.55 * eased);
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       break;
     }
     case 'iris-diamond': {
+      const radius = Math.max(0.5, diag * 0.85 * eased);
       ctx.moveTo(cx, cy - radius);
       ctx.lineTo(cx + radius, cy);
       ctx.lineTo(cx, cy + radius);
@@ -154,6 +159,7 @@ function traceIrisPath(
       break;
     }
     case 'iris-hexagon': {
+      const radius = Math.max(0.5, diag * 0.65 * eased);
       for (let i = 0; i < 6; i++) {
         const angle = (Math.PI / 3) * i - Math.PI / 2;
         const x = cx + Math.cos(angle) * radius;
@@ -165,6 +171,7 @@ function traceIrisPath(
       break;
     }
     case 'iris-star': {
+      const radius = Math.max(0.5, diag * 1.25 * eased);
       const spikes = 5;
       const innerR = radius * 0.45;
       for (let i = 0; i < spikes * 2; i++) {
@@ -179,8 +186,8 @@ function traceIrisPath(
       break;
     }
     case 'iris-heart': {
-      const s = radius * 1.15;
-      const topY = cy - s * 0.25;
+      const s = Math.max(1, diag * 2.5 * eased);
+      const topY = cy - s * 0.58;
       ctx.moveTo(cx, topY + s * 0.35);
       ctx.bezierCurveTo(
         cx - s * 0.5,
@@ -434,13 +441,13 @@ export function renderFrame(
     case 'iris-diamond':
     case 'iris-hexagon': {
       drawPhotoFitted(ctx, from, state.fitMode, width, height);
-      const maxRadius = Math.hypot(width, height) * 0.85;
-      const radius = Math.max(1, maxRadius * eased);
-      ctx.save();
-      traceIrisPath(ctx, frame.type, width / 2, height / 2, radius);
-      ctx.clip();
-      drawPhotoFitted(ctx, to, state.fitMode, width, height);
-      ctx.restore();
+      if (eased > 0) {
+        ctx.save();
+        traceIrisPath(ctx, frame.type, width / 2, height / 2, width, height, eased);
+        ctx.clip();
+        drawPhotoFitted(ctx, to, state.fitMode, width, height);
+        ctx.restore();
+      }
       break;
     }
   }
