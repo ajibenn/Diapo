@@ -62,45 +62,75 @@ function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function migrateLegacyV1IfPresent(db: IDBDatabase): Promise<void> {
-  if (!db.objectStoreNames.contains(STORE_PROJECT)) return;
+let migrationInFlight: Promise<void> | null = null;
 
-  const legacyState = await new Promise<ProjectState | undefined>((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECT, 'readonly');
-    const req = tx.objectStore(STORE_PROJECT).get('current');
-    tx.oncomplete = () => resolve(req.result as ProjectState | undefined);
-    tx.onerror = () => reject(tx.error);
-  });
+function runAtomicMigration(db: IDBDatabase): Promise<void> {
+  if (!db.objectStoreNames.contains(STORE_PROJECT)) {
+    return Promise.resolve();
+  }
 
-  if (!legacyState) return;
-
-  const hasContent =
-    (legacyState.photos && legacyState.photos.length > 0) ||
-    (legacyState.audioClips && legacyState.audioClips.length > 0);
-
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_PROJECT, STORE_PROJECTS], 'readwrite');
-    if (hasContent) {
-      const existingReq = tx.objectStore(STORE_PROJECTS).getAll();
-      existingReq.onsuccess = () => {
-        const existing = (existingReq.result as ProjectRecord[]) ?? [];
-        const name = getNextDefaultProjectName(existing.map((p) => p.name));
-        const now = Date.now();
-        const migrated: ProjectRecord = {
-          id: generateId(),
-          name,
-          createdAt: now,
-          updatedAt: now,
-          state: normalizeState(legacyState),
-          history: { past: [], future: [] },
+    const legacyStore = tx.objectStore(STORE_PROJECT);
+    const projectsStore = tx.objectStore(STORE_PROJECTS);
+
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (!settled) {
+        settled = true;
+        reject(err instanceof Error ? err : new Error('Legacy migration failed'));
+      }
+    };
+
+    const legacyReq = legacyStore.get('current');
+    legacyReq.onsuccess = () => {
+      const legacyState = legacyReq.result as ProjectState | undefined;
+      if (!legacyState) return;
+
+      const hasContent =
+        (legacyState.photos && legacyState.photos.length > 0) ||
+        (legacyState.audioClips && legacyState.audioClips.length > 0);
+
+      if (hasContent) {
+        const existingReq = projectsStore.getAll();
+        existingReq.onsuccess = () => {
+          const existing = (existingReq.result as ProjectRecord[]) ?? [];
+          const name = getNextDefaultProjectName(existing.map((p) => p.name));
+          const now = Date.now();
+          const migrated: ProjectRecord = {
+            id: generateId(),
+            name,
+            createdAt: now,
+            updatedAt: now,
+            state: normalizeState(legacyState),
+            history: { past: [], future: [] },
+          };
+          projectsStore.put(migrated);
         };
-        tx.objectStore(STORE_PROJECTS).put(migrated);
-      };
-    }
-    tx.objectStore(STORE_PROJECT).delete('current');
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+      }
+      legacyStore.delete('current');
+    };
+
+    tx.oncomplete = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    tx.onerror = () => fail(tx.error);
+    tx.onabort = () => fail(tx.error ?? new Error('Migration aborted'));
   });
+}
+
+async function migrateLegacyV1IfPresent(db: IDBDatabase): Promise<void> {
+  if (migrationInFlight) {
+    await migrationInFlight;
+    return;
+  }
+  migrationInFlight = runAtomicMigration(db).finally(() => {
+    migrationInFlight = null;
+  });
+  await migrationInFlight;
 }
 
 export async function listProjects(): Promise<ProjectRecord[]> {
@@ -112,6 +142,7 @@ export async function listProjects(): Promise<ProjectRecord[]> {
       const req = tx.objectStore(STORE_PROJECTS).getAll();
       tx.oncomplete = () => resolve((req.result as ProjectRecord[]) ?? []);
       tx.onerror = () => reject(tx.error ?? new Error('Failed to list projects'));
+      tx.onabort = () => reject(tx.error ?? new Error('List projects aborted'));
     });
     return records.map(normalizeRecord).sort((a, b) => b.updatedAt - a.updatedAt);
   } finally {
@@ -128,6 +159,7 @@ export async function getProject(id: string): Promise<ProjectRecord | null> {
       const req = tx.objectStore(STORE_PROJECTS).get(id);
       tx.oncomplete = () => resolve(req.result as ProjectRecord | undefined);
       tx.onerror = () => reject(tx.error ?? new Error('Failed to get project'));
+      tx.onabort = () => reject(tx.error ?? new Error('Get project aborted'));
     });
     return record ? normalizeRecord(record) : null;
   } finally {
@@ -143,6 +175,7 @@ export async function saveProjectRecord(record: ProjectRecord): Promise<void> {
       tx.objectStore(STORE_PROJECTS).put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Failed to save project'));
+      tx.onabort = () => reject(tx.error ?? new Error('Save project aborted'));
     });
   } finally {
     db.close();
@@ -158,6 +191,7 @@ export async function pruneOrphanMedia(allProjects: ProjectRecord[]): Promise<vo
       const req = tx.objectStore(STORE_MEDIA).getAllKeys();
       tx.oncomplete = () => resolve(req.result ?? []);
       tx.onerror = () => reject(tx.error ?? new Error('Failed to read media keys'));
+      tx.onabort = () => reject(tx.error ?? new Error('Read media keys aborted'));
     });
     const orphans = keys.filter((k) => typeof k === 'string' && !referenced.has(k));
     if (orphans.length === 0) return;
@@ -170,6 +204,7 @@ export async function pruneOrphanMedia(allProjects: ProjectRecord[]): Promise<vo
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Failed to prune media'));
+      tx.onabort = () => reject(tx.error ?? new Error('Prune media aborted'));
     });
   } finally {
     db.close();
@@ -184,6 +219,7 @@ export async function deleteProjectAndOrphanMedia(id: string): Promise<void> {
       tx.objectStore(STORE_PROJECTS).delete(id);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Failed to delete project'));
+      tx.onabort = () => reject(tx.error ?? new Error('Delete project aborted'));
     });
   } finally {
     db.close();
@@ -202,6 +238,7 @@ export async function clearAllProjectsAndMedia(): Promise<void> {
       tx.objectStore(STORE_MEDIA).clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Failed to clear storage'));
+      tx.onabort = () => reject(tx.error ?? new Error('Clear storage aborted'));
     });
   } finally {
     db.close();

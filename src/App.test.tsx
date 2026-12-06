@@ -58,6 +58,7 @@ vi.mock('./state/useProjectStore', () => ({
     canRedo: mockCanRedo,
     undo: mockUndo,
     redo: mockRedo,
+    flushPendingSave: vi.fn(),
     addPhotos: vi.fn(async () => {}),
     reorderPhotos: vi.fn(),
     setPhotoDuration: mockSetPhotoDuration,

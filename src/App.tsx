@@ -39,6 +39,7 @@ export default function App({ onBusyChange }: AppProps) {
     canRedo,
     undo,
     redo,
+    flushPendingSave,
     addPhotos,
     reorderPhotos,
     setPhotoDuration,
@@ -114,7 +115,10 @@ export default function App({ onBusyChange }: AppProps) {
         canExport={canExport}
         canUndo={canUndo}
         canRedo={canRedo}
-        onBackToProjects={closeProjectToList}
+        onBackToProjects={() => {
+          flushPendingSave();
+          closeProjectToList();
+        }}
         onUndo={() => {
           markInteracted();
           undo();

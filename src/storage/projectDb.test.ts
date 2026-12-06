@@ -81,11 +81,13 @@ describe('projectDb multi-project & migration', () => {
       [['m1', new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })]],
     );
 
-    const projects = await listProjects();
-    expect(projects).toHaveLength(1);
-    expect(projects[0].name).toBe('Projet 1');
-    expect(projects[0].state.aspectRatio).toBe('16:9');
-    expect(projects[0].state.photos).toHaveLength(1);
+    // Listing concurrently (as in React StrictMode) must migrate only once
+    const [firstBatch, secondBatch] = await Promise.all([listProjects(), listProjects()]);
+    expect(firstBatch).toHaveLength(1);
+    expect(secondBatch).toHaveLength(1);
+    expect(firstBatch[0].name).toBe('Projet 1');
+    expect(firstBatch[0].state.aspectRatio).toBe('16:9');
+    expect(firstBatch[0].state.photos).toHaveLength(1);
     expect((await loadMediaBlob('m1'))?.size).toBe(3);
 
     // Listing again does not duplicate migration

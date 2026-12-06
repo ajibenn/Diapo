@@ -43,8 +43,8 @@ export function useInstallPrompt() {
     if (!deferredPrompt) return;
     await deferredPrompt.prompt();
     const choice = await deferredPrompt.userChoice;
+    setDeferredPrompt(null);
     if (choice.outcome === 'accepted') {
-      setDeferredPrompt(null);
       setInstalled(true);
     }
   }, [deferredPrompt]);

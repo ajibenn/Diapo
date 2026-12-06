@@ -179,61 +179,113 @@ export function useProjectStore(
   assetsRef.current = assets;
   const audioBlobsRef = useRef(audioBlobs);
   audioBlobsRef.current = audioBlobs;
-  const activeRecordRef = useRef<ProjectRecord | null>(projectRecord);
-  activeRecordRef.current = projectRecord;
+  const dirtyRef = useRef(false);
+  const loadedRecordRef = useRef<ProjectRecord | null>(null);
+  const activeProjectIdRef = useRef<string | null>(projectRecord?.id ?? null);
+  activeProjectIdRef.current = projectRecord?.id ?? null;
   const onProjectSavedRef = useRef(onProjectSaved);
   onProjectSavedRef.current = onProjectSaved;
 
   const projectId = projectRecord?.id ?? null;
 
-  const ensureMediaLoaded = useCallback(async (targetState: ProjectState) => {
-    const newAssets: Array<[string, LoadedPhotoAsset]> = [];
-    for (const photo of targetState.photos) {
-      if (assetsRef.current.has(photo.mediaId)) continue;
-      if (newAssets.some(([id]) => id === photo.mediaId)) continue;
-      const blob = await loadMediaBlob(photo.mediaId);
-      if (!blob) continue;
-      try {
-        const loaded = await loadPhotoAsset(photo.mediaId, blob);
-        newAssets.push([photo.mediaId, loaded]);
-      } catch {
-        // Ignore unreadable blob
+  const persistRecord = useCallback(
+    (
+      baseRecord: ProjectRecord,
+      nextState: ProjectState,
+      nextHistory: ProjectHistory,
+      pruneIfDropped = false,
+    ) => {
+      dirtyRef.current = false;
+      const updated: ProjectRecord = {
+        ...baseRecord,
+        updatedAt: Date.now(),
+        state: nextState,
+        history: nextHistory,
+      };
+      if (loadedRecordRef.current?.id === baseRecord.id) {
+        loadedRecordRef.current = updated;
       }
-    }
+      onProjectSavedRef.current?.(updated);
+      saveProjectRecord(updated)
+        .then(() => {
+          if (pruneIfDropped) {
+            return listProjects().then(pruneOrphanMedia);
+          }
+          return undefined;
+        })
+        .catch(() => {});
+    },
+    [],
+  );
 
-    const newAudio: Array<[string, Blob]> = [];
-    for (const clip of targetState.audioClips) {
-      if (audioBlobsRef.current.has(clip.mediaId)) continue;
-      if (newAudio.some(([id]) => id === clip.mediaId)) continue;
-      const blob = await loadMediaBlob(clip.mediaId);
-      if (blob) {
-        newAudio.push([clip.mediaId, blob]);
+  const flushPendingSave = useCallback(() => {
+    const rec = loadedRecordRef.current;
+    if (!rec || !dirtyRef.current) return;
+    persistRecord(rec, stateRef.current, historyRef.current);
+  }, [persistRecord]);
+
+  const ensureMediaLoaded = useCallback(
+    async (targetState: ProjectState, expectedProjectId: string | null) => {
+      const newAssets: Array<[string, LoadedPhotoAsset]> = [];
+      for (const photo of targetState.photos) {
+        if (assetsRef.current.has(photo.mediaId)) continue;
+        if (newAssets.some(([id]) => id === photo.mediaId)) continue;
+        const blob = await loadMediaBlob(photo.mediaId);
+        if (!blob) continue;
+        try {
+          const loaded = await loadPhotoAsset(photo.mediaId, blob);
+          if (activeProjectIdRef.current !== expectedProjectId) {
+            loaded.bitmap.close();
+            for (const [, a] of newAssets) a.bitmap.close();
+            return;
+          }
+          newAssets.push([photo.mediaId, loaded]);
+        } catch {
+          // Ignore unreadable blob
+        }
       }
-    }
 
-    if (newAssets.length > 0) {
-      setAssets((prev) => {
-        const next = new Map(prev);
-        for (const [id, asset] of newAssets) {
-          next.set(id, asset);
+      const newAudio: Array<[string, Blob]> = [];
+      for (const clip of targetState.audioClips) {
+        if (audioBlobsRef.current.has(clip.mediaId)) continue;
+        if (newAudio.some(([id]) => id === clip.mediaId)) continue;
+        const blob = await loadMediaBlob(clip.mediaId);
+        if (blob) {
+          newAudio.push([clip.mediaId, blob]);
         }
-        return next;
-      });
-    }
-    if (newAudio.length > 0) {
-      setAudioBlobs((prev) => {
-        const next = new Map(prev);
-        for (const [id, blob] of newAudio) {
-          next.set(id, blob);
-        }
-        return next;
-      });
-    }
-  }, []);
+      }
+
+      if (activeProjectIdRef.current !== expectedProjectId) {
+        for (const [, a] of newAssets) a.bitmap.close();
+        return;
+      }
+
+      if (newAssets.length > 0) {
+        setAssets((prev) => {
+          const next = new Map(prev);
+          for (const [id, asset] of newAssets) {
+            next.set(id, asset);
+          }
+          return next;
+        });
+      }
+      if (newAudio.length > 0) {
+        setAudioBlobs((prev) => {
+          const next = new Map(prev);
+          for (const [id, blob] of newAudio) {
+            next.set(id, blob);
+          }
+          return next;
+        });
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
     setHydrated(false);
+    dirtyRef.current = false;
     historyMetaRef.current = createEmptyHistoryMeta();
 
     for (const asset of assetsRef.current.values()) {
@@ -242,16 +294,18 @@ export function useProjectStore(
     setAssets(new Map());
     setAudioBlobs(new Map());
 
-    const rec = activeRecordRef.current;
-    if (!rec) {
+    loadedRecordRef.current = projectRecord;
+    if (!projectRecord) {
       dispatch({ type: 'RESET' });
       setHistory({ past: [], future: [] });
       setHydrated(true);
       return;
     }
 
-    const initialState = rec.state;
-    const initialHistory = rec.history ?? { past: [], future: [] };
+    const initialState = projectRecord.state;
+    const initialHistory = projectRecord.history ?? { past: [], future: [] };
+    stateRef.current = initialState;
+    historyRef.current = initialHistory;
     dispatch({ type: 'HYDRATE', state: initialState });
     setHistory(initialHistory);
 
@@ -264,6 +318,11 @@ export function useProjectStore(
           if (!blob) continue;
           try {
             const loaded = await loadPhotoAsset(photo.mediaId, blob);
+            if (cancelled) {
+              loaded.bitmap.close();
+              for (const asset of nextAssets.values()) asset.bitmap.close();
+              return;
+            }
             nextAssets.set(photo.mediaId, loaded);
           } catch {
             // Skip unreadable image blob
@@ -297,57 +356,30 @@ export function useProjectStore(
 
     return () => {
       cancelled = true;
+      flushPendingSave();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  const persistCurrentRecord = useCallback(
-    (nextState: ProjectState, nextHistory: ProjectHistory, pruneIfDropped = false) => {
-      const rec = activeRecordRef.current;
-      if (!rec) return;
-      const updated: ProjectRecord = {
-        ...rec,
-        updatedAt: Date.now(),
-        state: nextState,
-        history: nextHistory,
-      };
-      activeRecordRef.current = updated;
-      onProjectSavedRef.current?.(updated);
-      saveProjectRecord(updated)
-        .then(() => {
-          if (pruneIfDropped) {
-            return listProjects().then(pruneOrphanMedia);
-          }
-          return undefined;
-        })
-        .catch(() => {});
-    },
-    [],
-  );
-
   useEffect(() => {
-    if (!hydrated || !activeRecordRef.current) return;
+    if (!hydrated || !loadedRecordRef.current || !dirtyRef.current) return;
     const timer = window.setTimeout(() => {
-      persistCurrentRecord(state, history);
+      flushPendingSave();
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [state, history, hydrated, persistCurrentRecord]);
+  }, [state, history, hydrated, flushPendingSave]);
 
   useEffect(() => {
-    const flushNow = () => {
-      if (hydrated && activeRecordRef.current) {
-        persistCurrentRecord(stateRef.current, historyRef.current);
-      }
-    };
     const onVisibilityChange = () => {
-      if (document.hidden) flushNow();
+      if (document.hidden) flushPendingSave();
     };
-    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('pagehide', flushPendingSave);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('pagehide', flushPendingSave);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [hydrated, persistCurrentRecord]);
+  }, [flushPendingSave]);
 
   const commitStateChange = useCallback(
     (action: ProjectAction, coalesceKey?: string) => {
@@ -364,15 +396,16 @@ export function useProjectStore(
       historyMetaRef.current = pushed.meta;
       historyRef.current = pushed.history;
       stateRef.current = nextState;
+      dirtyRef.current = true;
 
       dispatch({ type: 'HYDRATE', state: nextState });
       setHistory(pushed.history);
 
-      if (hadFuture || wasAtCap) {
-        persistCurrentRecord(nextState, pushed.history, true);
+      if ((hadFuture || wasAtCap) && loadedRecordRef.current) {
+        persistRecord(loadedRecordRef.current, nextState, pushed.history, true);
       }
     },
-    [persistCurrentRecord],
+    [persistRecord],
   );
 
   const undo = useCallback(() => {
@@ -381,11 +414,14 @@ export function useProjectStore(
     historyMetaRef.current = createEmptyHistoryMeta();
     historyRef.current = res.history;
     stateRef.current = res.state;
+    dirtyRef.current = true;
     dispatch({ type: 'HYDRATE', state: res.state });
     setHistory(res.history);
-    void ensureMediaLoaded(res.state);
-    persistCurrentRecord(res.state, res.history);
-  }, [ensureMediaLoaded, persistCurrentRecord]);
+    void ensureMediaLoaded(res.state, activeProjectIdRef.current);
+    if (loadedRecordRef.current) {
+      persistRecord(loadedRecordRef.current, res.state, res.history);
+    }
+  }, [ensureMediaLoaded, persistRecord]);
 
   const redo = useCallback(() => {
     const res = redoHistory(historyRef.current, stateRef.current);
@@ -393,49 +429,69 @@ export function useProjectStore(
     historyMetaRef.current = createEmptyHistoryMeta();
     historyRef.current = res.history;
     stateRef.current = res.state;
+    dirtyRef.current = true;
     dispatch({ type: 'HYDRATE', state: res.state });
     setHistory(res.history);
-    void ensureMediaLoaded(res.state);
-    persistCurrentRecord(res.state, res.history);
-  }, [ensureMediaLoaded, persistCurrentRecord]);
+    void ensureMediaLoaded(res.state, activeProjectIdRef.current);
+    if (loadedRecordRef.current) {
+      persistRecord(loadedRecordRef.current, res.state, res.history);
+    }
+  }, [ensureMediaLoaded, persistRecord]);
 
   const addPhotos = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
-      const newItems: PhotoItem[] = [];
-      const loadedEntries: Array<[string, LoadedPhotoAsset]> = [];
+      const startProjectId = activeProjectIdRef.current;
+      const decoded: Array<{ mediaId: string; file: File; asset: LoadedPhotoAsset }> = [];
 
       for (const file of files) {
         const mediaId = generateId();
         try {
           const asset = await loadPhotoAsset(mediaId, file);
-          await saveMediaBlob(mediaId, file);
-          loadedEntries.push([mediaId, asset]);
-          newItems.push({
-            id: generateId(),
-            mediaId,
-            name: file.name || 'photo.jpg',
-            durationMs: DEFAULT_PHOTO_DURATION_MS,
-            transitionAfter: 'crossfade',
-          });
+          if (activeProjectIdRef.current !== startProjectId) {
+            asset.bitmap.close();
+            for (const item of decoded) item.asset.bitmap.close();
+            return;
+          }
+          decoded.push({ mediaId, file, asset });
         } catch {
-          // Skip unreadable/corrupted image without leaving orphan blob
+          // Skip unreadable/corrupted image
         }
       }
 
-      if (newItems.length === 0) return;
+      if (decoded.length === 0) return;
+
+      for (const item of decoded) {
+        await saveMediaBlob(item.mediaId, item.file);
+      }
+
+      if (activeProjectIdRef.current !== startProjectId) {
+        for (const item of decoded) item.asset.bitmap.close();
+        listProjects().then(pruneOrphanMedia).catch(() => {});
+        return;
+      }
+
+      const newItems: PhotoItem[] = decoded.map((item) => ({
+        id: generateId(),
+        mediaId: item.mediaId,
+        name: item.file.name || 'photo.jpg',
+        durationMs: DEFAULT_PHOTO_DURATION_MS,
+        transitionAfter: 'crossfade',
+      }));
 
       setAssets((prev) => {
         const next = new Map(prev);
-        for (const [id, asset] of loadedEntries) {
-          next.set(id, asset);
+        for (const item of decoded) {
+          next.set(item.mediaId, item.asset);
         }
         return next;
       });
       commitStateChange({ type: 'APPEND_PHOTOS', photos: newItems });
-      persistCurrentRecord(stateRef.current, historyRef.current, true);
+      if (loadedRecordRef.current) {
+        persistRecord(loadedRecordRef.current, stateRef.current, historyRef.current, true);
+      }
     },
-    [commitStateChange, persistCurrentRecord],
+    [commitStateChange, persistRecord],
   );
 
   const reorderPhotos = useCallback(
@@ -486,45 +542,61 @@ export function useProjectStore(
   const addAudioClips = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
-      const newClips: AudioClip[] = [];
-      const blobEntries: Array<[string, Blob]> = [];
+      const startProjectId = activeProjectIdRef.current;
+      const decoded: Array<{ mediaId: string; file: File; durationMs: number }> = [];
 
       for (const file of files) {
         const mediaId = generateId();
         try {
           const { durationMs } = await decodeAudioMetadata(file);
-          await saveMediaBlob(mediaId, file);
-          const safeFade = Math.min(DEFAULT_AUDIO_FADE_MS, Math.floor(durationMs / 3));
-          blobEntries.push([mediaId, file]);
-          newClips.push({
-            id: generateId(),
-            mediaId,
-            name: file.name || 'musique.mp3',
-            sourceDurationMs: durationMs,
-            trimStartMs: 0,
-            trimEndMs: durationMs,
-            volume: 1,
-            fadeInMs: safeFade,
-            fadeOutMs: safeFade,
-          });
+          if (activeProjectIdRef.current !== startProjectId) {
+            return;
+          }
+          decoded.push({ mediaId, file, durationMs });
         } catch {
           // Skip unsupported/corrupted audio file
         }
       }
 
-      if (newClips.length === 0) return;
+      if (decoded.length === 0) return;
+
+      for (const item of decoded) {
+        await saveMediaBlob(item.mediaId, item.file);
+      }
+
+      if (activeProjectIdRef.current !== startProjectId) {
+        listProjects().then(pruneOrphanMedia).catch(() => {});
+        return;
+      }
+
+      const newClips: AudioClip[] = decoded.map((item) => {
+        const safeFade = Math.min(DEFAULT_AUDIO_FADE_MS, Math.floor(item.durationMs / 3));
+        return {
+          id: generateId(),
+          mediaId: item.mediaId,
+          name: item.file.name || 'musique.mp3',
+          sourceDurationMs: item.durationMs,
+          trimStartMs: 0,
+          trimEndMs: item.durationMs,
+          volume: 1,
+          fadeInMs: safeFade,
+          fadeOutMs: safeFade,
+        };
+      });
 
       setAudioBlobs((prev) => {
         const next = new Map(prev);
-        for (const [id, blob] of blobEntries) {
-          next.set(id, blob);
+        for (const item of decoded) {
+          next.set(item.mediaId, item.file);
         }
         return next;
       });
       commitStateChange({ type: 'APPEND_AUDIO_CLIPS', clips: newClips });
-      persistCurrentRecord(stateRef.current, historyRef.current, true);
+      if (loadedRecordRef.current) {
+        persistRecord(loadedRecordRef.current, stateRef.current, historyRef.current, true);
+      }
     },
-    [commitStateChange, persistCurrentRecord],
+    [commitStateChange, persistRecord],
   );
 
   const updateAudioClip = useCallback(
@@ -590,12 +662,12 @@ export function useProjectStore(
     historyRef.current = emptyHist;
     dispatch({ type: 'RESET' });
     setHistory(emptyHist);
-    if (activeRecordRef.current) {
-      persistCurrentRecord(clean, emptyHist, true);
+    if (loadedRecordRef.current) {
+      persistRecord(loadedRecordRef.current, clean, emptyHist, true);
     } else {
       await clearDraftStorage();
     }
-  }, [persistCurrentRecord]);
+  }, [persistRecord]);
 
   return {
     state,
@@ -606,6 +678,7 @@ export function useProjectStore(
     canRedo: history.future.length > 0,
     undo,
     redo,
+    flushPendingSave,
     addPhotos,
     reorderPhotos,
     setPhotoDuration,
