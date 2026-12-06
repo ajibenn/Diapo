@@ -4,23 +4,34 @@ import {
   DEFAULT_PHOTO_DURATION_MS,
 } from '../engine/timeline';
 import { decodeAudioMetadata, loadPhotoAsset } from '../engine/mediaLoader';
+import {
+  createEmptyHistoryMeta,
+  pushHistory,
+  redoHistory,
+  undoHistory,
+  type HistoryMeta,
+} from '../engine/history';
 import type {
   AspectRatio,
   AudioClip,
   FitMode,
   LoadedPhotoAsset,
   PhotoItem,
+  ProjectHistory,
+  ProjectRecord,
   ProjectState,
   TransitionType,
 } from '../types/project';
 import {
   clearDraftStorage,
-  deleteMediaBlob,
   loadMediaBlob,
-  loadProjectState,
   saveMediaBlob,
-  saveProjectState,
 } from '../storage/draftStore';
+import {
+  listProjects,
+  pruneOrphanMedia,
+  saveProjectRecord,
+} from '../storage/projectDb';
 
 export function createInitialProjectState(): ProjectState {
   return {
@@ -149,72 +160,134 @@ function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function useProjectStore() {
+export function useProjectStore(
+  projectRecord: ProjectRecord | null,
+  onProjectSaved?: (record: ProjectRecord) => void,
+) {
   const [state, dispatch] = useReducer(projectReducer, undefined, createInitialProjectState);
+  const [history, setHistory] = useState<ProjectHistory>({ past: [], future: [] });
   const [assets, setAssets] = useState<Map<string, LoadedPhotoAsset>>(() => new Map());
   const [audioBlobs, setAudioBlobs] = useState<Map<string, Blob>>(() => new Map());
   const [hydrated, setHydrated] = useState(false);
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const historyMetaRef = useRef<HistoryMeta>(createEmptyHistoryMeta());
   const assetsRef = useRef(assets);
   assetsRef.current = assets;
-  const hasMutatedRef = useRef(false);
+  const audioBlobsRef = useRef(audioBlobs);
+  audioBlobsRef.current = audioBlobs;
+  const activeRecordRef = useRef<ProjectRecord | null>(projectRecord);
+  activeRecordRef.current = projectRecord;
+  const onProjectSavedRef = useRef(onProjectSaved);
+  onProjectSavedRef.current = onProjectSaved;
 
-  const dispatchMutating = useCallback((action: ProjectAction) => {
-    hasMutatedRef.current = true;
-    dispatch(action);
+  const projectId = projectRecord?.id ?? null;
+
+  const ensureMediaLoaded = useCallback(async (targetState: ProjectState) => {
+    const newAssets: Array<[string, LoadedPhotoAsset]> = [];
+    for (const photo of targetState.photos) {
+      if (assetsRef.current.has(photo.mediaId)) continue;
+      if (newAssets.some(([id]) => id === photo.mediaId)) continue;
+      const blob = await loadMediaBlob(photo.mediaId);
+      if (!blob) continue;
+      try {
+        const loaded = await loadPhotoAsset(photo.mediaId, blob);
+        newAssets.push([photo.mediaId, loaded]);
+      } catch {
+        // Ignore unreadable blob
+      }
+    }
+
+    const newAudio: Array<[string, Blob]> = [];
+    for (const clip of targetState.audioClips) {
+      if (audioBlobsRef.current.has(clip.mediaId)) continue;
+      if (newAudio.some(([id]) => id === clip.mediaId)) continue;
+      const blob = await loadMediaBlob(clip.mediaId);
+      if (blob) {
+        newAudio.push([clip.mediaId, blob]);
+      }
+    }
+
+    if (newAssets.length > 0) {
+      setAssets((prev) => {
+        const next = new Map(prev);
+        for (const [id, asset] of newAssets) {
+          next.set(id, asset);
+        }
+        return next;
+      });
+    }
+    if (newAudio.length > 0) {
+      setAudioBlobs((prev) => {
+        const next = new Map(prev);
+        for (const [id, blob] of newAudio) {
+          next.set(id, blob);
+        }
+        return next;
+      });
+    }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    setHydrated(false);
+    historyMetaRef.current = createEmptyHistoryMeta();
+
+    for (const asset of assetsRef.current.values()) {
+      asset.bitmap.close();
+    }
+    setAssets(new Map());
+    setAudioBlobs(new Map());
+
+    const rec = activeRecordRef.current;
+    if (!rec) {
+      dispatch({ type: 'RESET' });
+      setHistory({ past: [], future: [] });
+      setHydrated(true);
+      return;
+    }
+
+    const initialState = rec.state;
+    const initialHistory = rec.history ?? { past: [], future: [] };
+    dispatch({ type: 'HYDRATE', state: initialState });
+    setHistory(initialHistory);
+
     (async () => {
       try {
-        const saved = await loadProjectState();
-        if (cancelled) return;
-        if (saved && !hasMutatedRef.current) {
-          const nextAssets = new Map<string, LoadedPhotoAsset>();
-          const validPhotos: PhotoItem[] = [];
-          for (const photo of saved.photos) {
-            const blob = await loadMediaBlob(photo.mediaId);
-            if (!blob) continue;
-            try {
-              const loaded = await loadPhotoAsset(photo.mediaId, blob);
-              nextAssets.set(photo.mediaId, loaded);
-              validPhotos.push(photo);
-            } catch {
-              // Skip unreadable image blob
-            }
+        const nextAssets = new Map<string, LoadedPhotoAsset>();
+        for (const photo of initialState.photos) {
+          if (nextAssets.has(photo.mediaId)) continue;
+          const blob = await loadMediaBlob(photo.mediaId);
+          if (!blob) continue;
+          try {
+            const loaded = await loadPhotoAsset(photo.mediaId, blob);
+            nextAssets.set(photo.mediaId, loaded);
+          } catch {
+            // Skip unreadable image blob
           }
-
-          const nextAudioBlobs = new Map<string, Blob>();
-          const validAudio: AudioClip[] = [];
-          for (const clip of saved.audioClips) {
-            const blob = await loadMediaBlob(clip.mediaId);
-            if (!blob) continue;
-            nextAudioBlobs.set(clip.mediaId, blob);
-            validAudio.push(clip);
-          }
-
-          if (cancelled || hasMutatedRef.current) {
-            for (const asset of nextAssets.values()) asset.bitmap.close();
-            return;
-          }
-
-          setAssets(nextAssets);
-          setAudioBlobs(nextAudioBlobs);
-          dispatch({
-            type: 'HYDRATE_IF_CLEAN',
-            state: {
-              ...saved,
-              photos: validPhotos,
-              audioClips: validAudio,
-            },
-            hasUserMutated: hasMutatedRef.current,
-          });
         }
+
+        const nextAudioBlobs = new Map<string, Blob>();
+        for (const clip of initialState.audioClips) {
+          if (nextAudioBlobs.has(clip.mediaId)) continue;
+          const blob = await loadMediaBlob(clip.mediaId);
+          if (blob) {
+            nextAudioBlobs.set(clip.mediaId, blob);
+          }
+        }
+
+        if (cancelled) {
+          for (const asset of nextAssets.values()) asset.bitmap.close();
+          return;
+        }
+
+        setAssets(nextAssets);
+        setAudioBlobs(nextAudioBlobs);
       } catch {
-        // IndexedDB unavailable or empty; start clean
+        // Ignore IndexedDB transient failure
       } finally {
         if (!cancelled) {
           setHydrated(true);
@@ -225,20 +298,44 @@ export function useProjectStore() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [projectId]);
+
+  const persistCurrentRecord = useCallback(
+    (nextState: ProjectState, nextHistory: ProjectHistory, pruneIfDropped = false) => {
+      const rec = activeRecordRef.current;
+      if (!rec) return;
+      const updated: ProjectRecord = {
+        ...rec,
+        updatedAt: Date.now(),
+        state: nextState,
+        history: nextHistory,
+      };
+      activeRecordRef.current = updated;
+      onProjectSavedRef.current?.(updated);
+      saveProjectRecord(updated)
+        .then(() => {
+          if (pruneIfDropped) {
+            return listProjects().then(pruneOrphanMedia);
+          }
+          return undefined;
+        })
+        .catch(() => {});
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (!hydrated && !hasMutatedRef.current) return;
+    if (!hydrated || !activeRecordRef.current) return;
     const timer = window.setTimeout(() => {
-      saveProjectState(state).catch(() => {});
+      persistCurrentRecord(state, history);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [state, hydrated]);
+  }, [state, history, hydrated, persistCurrentRecord]);
 
   useEffect(() => {
     const flushNow = () => {
-      if (hydrated || hasMutatedRef.current) {
-        saveProjectState(stateRef.current).catch(() => {});
+      if (hydrated && activeRecordRef.current) {
+        persistCurrentRecord(stateRef.current, historyRef.current);
       }
     };
     const onVisibilityChange = () => {
@@ -250,176 +347,235 @@ export function useProjectStore() {
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [hydrated]);
+  }, [hydrated, persistCurrentRecord]);
 
-  const addPhotos = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    const newItems: PhotoItem[] = [];
-    const loadedEntries: Array<[string, LoadedPhotoAsset]> = [];
+  const commitStateChange = useCallback(
+    (action: ProjectAction, coalesceKey?: string) => {
+      const prevState = stateRef.current;
+      const nextState = projectReducer(prevState, action);
+      if (nextState === prevState) return;
 
-    for (const file of files) {
-      const mediaId = generateId();
-      try {
-        const asset = await loadPhotoAsset(mediaId, file);
-        await saveMediaBlob(mediaId, file);
-        loadedEntries.push([mediaId, asset]);
-        newItems.push({
-          id: generateId(),
-          mediaId,
-          name: file.name || 'photo.jpg',
-          durationMs: DEFAULT_PHOTO_DURATION_MS,
-          transitionAfter: 'crossfade',
-        });
-      } catch {
-        // Skip unreadable/corrupted image without leaving orphan blob
+      const hadFuture = historyRef.current.future.length > 0;
+      const wasAtCap = historyRef.current.past.length >= 100;
+      const pushed = pushHistory(historyRef.current, prevState, nextState, {
+        coalesceKey,
+        meta: historyMetaRef.current,
+      });
+      historyMetaRef.current = pushed.meta;
+      historyRef.current = pushed.history;
+      stateRef.current = nextState;
+
+      dispatch({ type: 'HYDRATE', state: nextState });
+      setHistory(pushed.history);
+
+      if (hadFuture || wasAtCap) {
+        persistCurrentRecord(nextState, pushed.history, true);
       }
-    }
+    },
+    [persistCurrentRecord],
+  );
 
-    if (newItems.length === 0) return;
+  const undo = useCallback(() => {
+    const res = undoHistory(historyRef.current, stateRef.current);
+    if (!res) return;
+    historyMetaRef.current = createEmptyHistoryMeta();
+    historyRef.current = res.history;
+    stateRef.current = res.state;
+    dispatch({ type: 'HYDRATE', state: res.state });
+    setHistory(res.history);
+    void ensureMediaLoaded(res.state);
+    persistCurrentRecord(res.state, res.history);
+  }, [ensureMediaLoaded, persistCurrentRecord]);
 
-    setAssets((prev) => {
-      const next = new Map(prev);
-      for (const [id, asset] of loadedEntries) {
-        next.set(id, asset);
+  const redo = useCallback(() => {
+    const res = redoHistory(historyRef.current, stateRef.current);
+    if (!res) return;
+    historyMetaRef.current = createEmptyHistoryMeta();
+    historyRef.current = res.history;
+    stateRef.current = res.state;
+    dispatch({ type: 'HYDRATE', state: res.state });
+    setHistory(res.history);
+    void ensureMediaLoaded(res.state);
+    persistCurrentRecord(res.state, res.history);
+  }, [ensureMediaLoaded, persistCurrentRecord]);
+
+  const addPhotos = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      const newItems: PhotoItem[] = [];
+      const loadedEntries: Array<[string, LoadedPhotoAsset]> = [];
+
+      for (const file of files) {
+        const mediaId = generateId();
+        try {
+          const asset = await loadPhotoAsset(mediaId, file);
+          await saveMediaBlob(mediaId, file);
+          loadedEntries.push([mediaId, asset]);
+          newItems.push({
+            id: generateId(),
+            mediaId,
+            name: file.name || 'photo.jpg',
+            durationMs: DEFAULT_PHOTO_DURATION_MS,
+            transitionAfter: 'crossfade',
+          });
+        } catch {
+          // Skip unreadable/corrupted image without leaving orphan blob
+        }
       }
-      return next;
-    });
-    dispatchMutating({ type: 'APPEND_PHOTOS', photos: newItems });
-    const nextState: ProjectState = {
-      ...stateRef.current,
-      photos: [...stateRef.current.photos, ...newItems],
-    };
-    saveProjectState(nextState).catch(() => {});
-  }, [dispatchMutating]);
 
-  const reorderPhotos = useCallback((fromIndex: number, toIndex: number) => {
-    dispatchMutating({ type: 'REORDER_PHOTOS', fromIndex, toIndex });
-  }, [dispatchMutating]);
+      if (newItems.length === 0) return;
 
-  const setPhotoDuration = useCallback((photoId: string, durationMs: number) => {
-    dispatchMutating({ type: 'SET_PHOTO_DURATION', photoId, durationMs });
-  }, [dispatchMutating]);
+      setAssets((prev) => {
+        const next = new Map(prev);
+        for (const [id, asset] of loadedEntries) {
+          next.set(id, asset);
+        }
+        return next;
+      });
+      commitStateChange({ type: 'APPEND_PHOTOS', photos: newItems });
+      persistCurrentRecord(stateRef.current, historyRef.current, true);
+    },
+    [commitStateChange, persistCurrentRecord],
+  );
 
-  const applyDurationToAll = useCallback((durationMs: number) => {
-    dispatchMutating({ type: 'APPLY_DURATION_ALL', durationMs });
-  }, [dispatchMutating]);
+  const reorderPhotos = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      commitStateChange({ type: 'REORDER_PHOTOS', fromIndex, toIndex });
+    },
+    [commitStateChange],
+  );
 
-  const removePhoto = useCallback((photoId: string) => {
-    const target = stateRef.current.photos.find((p) => p.id === photoId);
-    dispatchMutating({ type: 'REMOVE_PHOTO', photoId });
-    if (target) {
-      const stillUsed = stateRef.current.photos.some(
-        (p) => p.id !== photoId && p.mediaId === target.mediaId,
+  const setPhotoDuration = useCallback(
+    (photoId: string, durationMs: number) => {
+      commitStateChange(
+        { type: 'SET_PHOTO_DURATION', photoId, durationMs },
+        `photo-duration:${photoId}`,
       );
-      if (!stillUsed) {
-        const existing = assetsRef.current.get(target.mediaId);
-        existing?.bitmap.close();
-        setAssets((prev) => {
-          const next = new Map(prev);
-          next.delete(target.mediaId);
-          return next;
-        });
-        deleteMediaBlob(target.mediaId).catch(() => {});
+    },
+    [commitStateChange],
+  );
+
+  const applyDurationToAll = useCallback(
+    (durationMs: number) => {
+      commitStateChange({ type: 'APPLY_DURATION_ALL', durationMs });
+    },
+    [commitStateChange],
+  );
+
+  const removePhoto = useCallback(
+    (photoId: string) => {
+      commitStateChange({ type: 'REMOVE_PHOTO', photoId });
+    },
+    [commitStateChange],
+  );
+
+  const setTransition = useCallback(
+    (photoId: string, transition: TransitionType) => {
+      commitStateChange({ type: 'SET_TRANSITION', photoId, transition });
+    },
+    [commitStateChange],
+  );
+
+  const applyTransitionToAll = useCallback(
+    (transition: TransitionType) => {
+      commitStateChange({ type: 'APPLY_TRANSITION_ALL', transition });
+    },
+    [commitStateChange],
+  );
+
+  const addAudioClips = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      const newClips: AudioClip[] = [];
+      const blobEntries: Array<[string, Blob]> = [];
+
+      for (const file of files) {
+        const mediaId = generateId();
+        try {
+          const { durationMs } = await decodeAudioMetadata(file);
+          await saveMediaBlob(mediaId, file);
+          const safeFade = Math.min(DEFAULT_AUDIO_FADE_MS, Math.floor(durationMs / 3));
+          blobEntries.push([mediaId, file]);
+          newClips.push({
+            id: generateId(),
+            mediaId,
+            name: file.name || 'musique.mp3',
+            sourceDurationMs: durationMs,
+            trimStartMs: 0,
+            trimEndMs: durationMs,
+            volume: 1,
+            fadeInMs: safeFade,
+            fadeOutMs: safeFade,
+          });
+        } catch {
+          // Skip unsupported/corrupted audio file
+        }
       }
-    }
-  }, [dispatchMutating]);
 
-  const setTransition = useCallback((photoId: string, transition: TransitionType) => {
-    dispatchMutating({ type: 'SET_TRANSITION', photoId, transition });
-  }, [dispatchMutating]);
+      if (newClips.length === 0) return;
 
-  const applyTransitionToAll = useCallback((transition: TransitionType) => {
-    dispatchMutating({ type: 'APPLY_TRANSITION_ALL', transition });
-  }, [dispatchMutating]);
-
-  const addAudioClips = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    const newClips: AudioClip[] = [];
-    const blobEntries: Array<[string, Blob]> = [];
-
-    for (const file of files) {
-      const mediaId = generateId();
-      try {
-        const { durationMs } = await decodeAudioMetadata(file);
-        await saveMediaBlob(mediaId, file);
-        const safeFade = Math.min(DEFAULT_AUDIO_FADE_MS, Math.floor(durationMs / 3));
-        blobEntries.push([mediaId, file]);
-        newClips.push({
-          id: generateId(),
-          mediaId,
-          name: file.name || 'musique.mp3',
-          sourceDurationMs: durationMs,
-          trimStartMs: 0,
-          trimEndMs: durationMs,
-          volume: 1,
-          fadeInMs: safeFade,
-          fadeOutMs: safeFade,
-        });
-      } catch {
-        // Skip unsupported/corrupted audio file
-      }
-    }
-
-    if (newClips.length === 0) return;
-
-    setAudioBlobs((prev) => {
-      const next = new Map(prev);
-      for (const [id, blob] of blobEntries) {
-        next.set(id, blob);
-      }
-      return next;
-    });
-    dispatchMutating({ type: 'APPEND_AUDIO_CLIPS', clips: newClips });
-    const nextState: ProjectState = {
-      ...stateRef.current,
-      audioClips: [...stateRef.current.audioClips, ...newClips],
-    };
-    saveProjectState(nextState).catch(() => {});
-  }, [dispatchMutating]);
+      setAudioBlobs((prev) => {
+        const next = new Map(prev);
+        for (const [id, blob] of blobEntries) {
+          next.set(id, blob);
+        }
+        return next;
+      });
+      commitStateChange({ type: 'APPEND_AUDIO_CLIPS', clips: newClips });
+      persistCurrentRecord(stateRef.current, historyRef.current, true);
+    },
+    [commitStateChange, persistCurrentRecord],
+  );
 
   const updateAudioClip = useCallback(
     (
       clipId: string,
       patch: Partial<Pick<AudioClip, 'trimStartMs' | 'trimEndMs' | 'volume' | 'fadeInMs' | 'fadeOutMs'>>,
     ) => {
-      dispatchMutating({ type: 'UPDATE_AUDIO_CLIP', clipId, patch });
+      const keys = Object.keys(patch).sort().join(',');
+      const isSliderPatch = keys === 'trimStartMs' || keys === 'trimEndMs' || keys === 'volume';
+      commitStateChange(
+        { type: 'UPDATE_AUDIO_CLIP', clipId, patch },
+        isSliderPatch ? `audio:${clipId}:${keys}` : undefined,
+      );
     },
-    [dispatchMutating],
+    [commitStateChange],
   );
 
-  const reorderAudioClips = useCallback((fromIndex: number, toIndex: number) => {
-    dispatchMutating({ type: 'REORDER_AUDIO_CLIPS', fromIndex, toIndex });
-  }, [dispatchMutating]);
+  const reorderAudioClips = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      commitStateChange({ type: 'REORDER_AUDIO_CLIPS', fromIndex, toIndex });
+    },
+    [commitStateChange],
+  );
 
-  const removeAudioClip = useCallback((clipId: string) => {
-    const target = stateRef.current.audioClips.find((c) => c.id === clipId);
-    dispatchMutating({ type: 'REMOVE_AUDIO_CLIP', clipId });
-    if (target) {
-      const stillUsed = stateRef.current.audioClips.some(
-        (c) => c.id !== clipId && c.mediaId === target.mediaId,
-      );
-      if (!stillUsed) {
-        setAudioBlobs((prev) => {
-          const next = new Map(prev);
-          next.delete(target.mediaId);
-          return next;
-        });
-        deleteMediaBlob(target.mediaId).catch(() => {});
-      }
-    }
-  }, [dispatchMutating]);
+  const removeAudioClip = useCallback(
+    (clipId: string) => {
+      commitStateChange({ type: 'REMOVE_AUDIO_CLIP', clipId });
+    },
+    [commitStateChange],
+  );
 
-  const setAspectRatio = useCallback((aspectRatio: AspectRatio) => {
-    dispatchMutating({ type: 'SET_ASPECT_RATIO', aspectRatio });
-  }, [dispatchMutating]);
+  const setAspectRatio = useCallback(
+    (aspectRatio: AspectRatio) => {
+      commitStateChange({ type: 'SET_ASPECT_RATIO', aspectRatio });
+    },
+    [commitStateChange],
+  );
 
-  const setFitMode = useCallback((fitMode: FitMode) => {
-    dispatchMutating({ type: 'SET_FIT_MODE', fitMode });
-  }, [dispatchMutating]);
+  const setFitMode = useCallback(
+    (fitMode: FitMode) => {
+      commitStateChange({ type: 'SET_FIT_MODE', fitMode });
+    },
+    [commitStateChange],
+  );
 
-  const setLoopPhotos = useCallback((loopPhotos: boolean) => {
-    dispatchMutating({ type: 'SET_LOOP_PHOTOS', loopPhotos });
-  }, [dispatchMutating]);
+  const setLoopPhotos = useCallback(
+    (loopPhotos: boolean) => {
+      commitStateChange({ type: 'SET_LOOP_PHOTOS', loopPhotos });
+    },
+    [commitStateChange],
+  );
 
   const resetProject = useCallback(async () => {
     for (const asset of assetsRef.current.values()) {
@@ -427,15 +583,29 @@ export function useProjectStore() {
     }
     setAssets(new Map());
     setAudioBlobs(new Map());
-    dispatchMutating({ type: 'RESET' });
-    await clearDraftStorage();
-  }, [dispatchMutating]);
+    historyMetaRef.current = createEmptyHistoryMeta();
+    const clean = createInitialProjectState();
+    const emptyHist = { past: [], future: [] };
+    stateRef.current = clean;
+    historyRef.current = emptyHist;
+    dispatch({ type: 'RESET' });
+    setHistory(emptyHist);
+    if (activeRecordRef.current) {
+      persistCurrentRecord(clean, emptyHist, true);
+    } else {
+      await clearDraftStorage();
+    }
+  }, [persistCurrentRecord]);
 
   return {
     state,
     assets,
     audioBlobs,
     hydrated,
+    canUndo: history.past.length > 0,
+    canRedo: history.future.length > 0,
+    undo,
+    redo,
     addPhotos,
     reorderPhotos,
     setPhotoDuration,
