@@ -150,4 +150,44 @@ describe('useProjectStore integration', () => {
     const saved = await getProject('proj-1');
     expect(saved?.state.photos).toHaveLength(0);
   });
+
+  it('applies auto transitions map in a single undoable step', async () => {
+    const initial: ProjectRecord = {
+      id: 'proj-1',
+      name: 'Projet 1',
+      createdAt: 1000,
+      updatedAt: 2000,
+      state: {
+        aspectRatio: '9:16',
+        fitMode: 'blur-fit',
+        loopPhotos: false,
+        photos: [
+          { id: 'p1', mediaId: 'm1', name: '1.jpg', durationMs: 3000, transitionAfter: 'crossfade' },
+          { id: 'p2', mediaId: 'm2', name: '2.jpg', durationMs: 3000, transitionAfter: 'crossfade' },
+          { id: 'p3', mediaId: 'm3', name: '3.jpg', durationMs: 3000, transitionAfter: 'none' },
+        ],
+        audioClips: [],
+      },
+      history: { past: [], future: [] },
+    };
+    await saveProjectRecord(initial);
+
+    const { result } = renderHook(() => useProjectStore(initial));
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    act(() => {
+      result.current.applyTransitionsMap({ p1: 'curtain', p2: 'iris-heart' });
+    });
+
+    expect(result.current.state.photos[0].transitionAfter).toBe('curtain');
+    expect(result.current.state.photos[1].transitionAfter).toBe('iris-heart');
+    expect(result.current.canUndo).toBe(true);
+
+    act(() => {
+      result.current.undo();
+    });
+
+    expect(result.current.state.photos[0].transitionAfter).toBe('crossfade');
+    expect(result.current.state.photos[1].transitionAfter).toBe('crossfade');
+  });
 });

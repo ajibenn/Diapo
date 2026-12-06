@@ -53,6 +53,7 @@ export type ProjectAction =
   | { type: 'REMOVE_PHOTO'; photoId: string }
   | { type: 'SET_TRANSITION'; photoId: string; transition: TransitionType }
   | { type: 'APPLY_TRANSITION_ALL'; transition: TransitionType }
+  | { type: 'APPLY_TRANSITIONS_MAP'; map: Record<string, TransitionType> }
   | { type: 'APPEND_AUDIO_CLIPS'; clips: AudioClip[] }
   | {
       type: 'UPDATE_AUDIO_CLIP';
@@ -122,6 +123,13 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return {
         ...state,
         photos: state.photos.map((p) => ({ ...p, transitionAfter: action.transition })),
+      };
+    case 'APPLY_TRANSITIONS_MAP':
+      return {
+        ...state,
+        photos: state.photos.map((p) =>
+          action.map[p.id] ? { ...p, transitionAfter: action.map[p.id] } : p,
+        ),
       };
     case 'APPEND_AUDIO_CLIPS':
       return { ...state, audioClips: [...state.audioClips, ...action.clips] };
@@ -539,6 +547,13 @@ export function useProjectStore(
     [commitStateChange],
   );
 
+  const applyTransitionsMap = useCallback(
+    (map: Record<string, TransitionType>) => {
+      commitStateChange({ type: 'APPLY_TRANSITIONS_MAP', map });
+    },
+    [commitStateChange],
+  );
+
   const addAudioClips = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
@@ -686,6 +701,7 @@ export function useProjectStore(
     removePhoto,
     setTransition,
     applyTransitionToAll,
+    applyTransitionsMap,
     addAudioClips,
     updateAudioClip,
     reorderAudioClips,
