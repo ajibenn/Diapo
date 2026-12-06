@@ -1,7 +1,8 @@
 import type { AudioClip, PhotoItem, ProjectState, ResolvedFrame } from '../types/project';
 
 export const DEFAULT_PHOTO_DURATION_MS = 3000;
-export const DEFAULT_TRANSITION_DURATION_MS = 600;
+export const DEFAULT_TRANSITION_DURATION_MS = 1140;
+export const MAX_TRANSITION_DURATION_MS = 1600;
 export const DEFAULT_AUDIO_FADE_MS = 1500;
 
 export function getEffectiveTransitionDuration(a: PhotoItem, b: PhotoItem): number {
@@ -12,7 +13,8 @@ export function getEffectiveTransitionDuration(a: PhotoItem, b: PhotoItem): numb
   if (shortest <= 0) {
     return 0;
   }
-  return Math.min(DEFAULT_TRANSITION_DURATION_MS, Math.floor(shortest * 0.49));
+  const averaged = Math.round(((a.durationMs + b.durationMs) / 2) * 0.38);
+  return Math.min(MAX_TRANSITION_DURATION_MS, Math.floor(shortest * 0.46), averaged);
 }
 
 export function getPhotoTrackDuration(photos: PhotoItem[]): number {

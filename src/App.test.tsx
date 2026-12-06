@@ -220,7 +220,7 @@ describe('App multi-projects & editor UI', () => {
 
     const cutToPhotosBtn = screen.getByRole('button', { name: /Couper à la fin des photos/i });
     fireEvent.click(cutToPhotosBtn);
-    expect(mockUpdateAudioClip).toHaveBeenCalledWith('a1', { trimEndMs: 5400 });
+    expect(mockUpdateAudioClip).toHaveBeenCalledWith('a1', { trimEndMs: 4860 });
   });
 
   it('shows visible loading text instead of an empty black screen while loading', () => {
