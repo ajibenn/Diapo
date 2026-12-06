@@ -16,7 +16,16 @@ const TRANSITIONS: Array<{ id: TransitionType; label: string }> = [
   { id: 'slide-right', label: 'Glissé droite' },
   { id: 'zoom-soft', label: 'Zoom doux' },
   { id: 'blur-fade', label: 'Flou enchaîné' },
+  { id: 'blur-peak', label: 'Flou franc' },
   { id: 'wipe', label: 'Balayage' },
+  { id: 'curtain', label: 'Rideau' },
+  { id: 'spin', label: 'Rotation' },
+  { id: 'flip', label: 'Carte' },
+  { id: 'iris-circle', label: 'Rond' },
+  { id: 'iris-heart', label: 'Cœur' },
+  { id: 'iris-star', label: 'Étoile' },
+  { id: 'iris-diamond', label: 'Losange' },
+  { id: 'iris-hexagon', label: 'Hexagone' },
 ];
 
 export function TransitionPicker({

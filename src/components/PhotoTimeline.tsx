@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, Plus, Repeat } from 'lucide-react';
+import { ArrowLeftRight, Plus, Repeat, Wand2 } from 'lucide-react';
 import type { LoadedPhotoAsset, PhotoItem, TransitionType } from '../types/project';
 
 interface PhotoTimelineProps {
@@ -10,6 +10,7 @@ interface PhotoTimelineProps {
   activeTransitionPhotoId: string | null;
   onAddPhotos: (files: File[]) => Promise<void>;
   onToggleLoopPhotos: (loop: boolean) => void;
+  onAutoTransitions?: () => void;
   onSelectPhoto: (photoId: string) => void;
   onSelectTransition: (photoId: string) => void;
   onReorderPhotos: (fromIndex: number, toIndex: number) => void;
@@ -23,7 +24,16 @@ const TRANSITION_SHORT_LABEL: Record<TransitionType, string> = {
   'slide-right': 'Gliss. →',
   'zoom-soft': 'Zoom',
   'blur-fade': 'Flou',
+  'blur-peak': 'Flou +',
   wipe: 'Balay.',
+  curtain: 'Rideau',
+  spin: 'Tourne',
+  flip: 'Carte',
+  'iris-circle': 'Rond',
+  'iris-heart': 'Cœur',
+  'iris-star': 'Étoile',
+  'iris-diamond': 'Losange',
+  'iris-hexagon': 'Hexa.',
 };
 
 function PhotoThumb({ asset, name }: { asset?: LoadedPhotoAsset; name: string }) {
@@ -55,6 +65,7 @@ export function PhotoTimeline({
   activeTransitionPhotoId,
   onAddPhotos,
   onToggleLoopPhotos,
+  onAutoTransitions,
   onSelectPhoto,
   onSelectTransition,
   onReorderPhotos,
@@ -175,6 +186,17 @@ export function PhotoTimeline({
         <span className="section-title">Photos ({photos.length})</span>
         <div className="section-header-right">
           {photos.length > 1 && <span className="section-hint">Maintenir pour glisser</span>}
+          {photos.length >= 2 && onAutoTransitions && (
+            <button
+              type="button"
+              className="pill-btn accent loop-btn"
+              onClick={onAutoTransitions}
+              title="Choisir automatiquement des transitions adaptées aux photos"
+            >
+              <Wand2 size={12} />
+              <span>Auto</span>
+            </button>
+          )}
           {photos.length > 0 && (
             <button
               type="button"

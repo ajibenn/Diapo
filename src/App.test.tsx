@@ -9,6 +9,7 @@ const mockSetPhotoDuration = vi.fn();
 const mockApplyDurationToAll = vi.fn();
 const mockSetTransition = vi.fn();
 const mockApplyTransitionToAll = vi.fn();
+const mockApplyTransitionsMap = vi.fn();
 const mockRemovePhoto = vi.fn();
 const mockSetLoopPhotos = vi.fn();
 const mockUndo = vi.fn();
@@ -67,6 +68,7 @@ vi.mock('./state/useProjectStore', () => ({
     removePhoto: mockRemovePhoto,
     setTransition: mockSetTransition,
     applyTransitionToAll: mockApplyTransitionToAll,
+    applyTransitionsMap: mockApplyTransitionsMap,
     addAudioClips: vi.fn(async () => {}),
     updateAudioClip: mockUpdateAudioClip,
     reorderAudioClips: vi.fn(),
@@ -199,6 +201,16 @@ describe('App multi-projects & editor UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Transition après photo 1/i }));
     expect(screen.getByRole('button', { name: /Glissé gauche/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rideau' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rotation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Carte' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cœur' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Étoile' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Losange' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hexagone' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Auto/i }));
+    expect(mockApplyTransitionsMap).toHaveBeenCalledTimes(1);
 
     const loopBtn = screen.getByRole('button', { name: /Boucler/i });
     expect(loopBtn).toHaveAttribute('aria-pressed', 'true');

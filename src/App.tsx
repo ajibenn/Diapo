@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getPhotoTrackDuration } from './engine/timeline';
+import { suggestTransitions } from './engine/autoTransitions';
 import { useProjectStore } from './state/useProjectStore';
 import { useProjectsManager } from './state/useProjectsManager';
 import { useInstallPrompt } from './pwa/useInstallPrompt';
@@ -47,6 +48,7 @@ export default function App({ onBusyChange }: AppProps) {
     removePhoto,
     setTransition,
     applyTransitionToAll,
+    applyTransitionsMap,
     addAudioClips,
     updateAudioClip,
     reorderAudioClips,
@@ -163,6 +165,10 @@ export default function App({ onBusyChange }: AppProps) {
           onToggleLoopPhotos={(loop) => {
             markInteracted();
             setLoopPhotos(loop);
+          }}
+          onAutoTransitions={() => {
+            markInteracted();
+            applyTransitionsMap(suggestTransitions(state.photos, assets));
           }}
           onSelectPhoto={(id) => {
             setTransitionPhotoId(null);
