@@ -1,18 +1,22 @@
 import type { ProjectState } from '../types/project';
 
-const DB_NAME = 'diapo-draft-db';
-const DB_VERSION = 1;
-const STORE_PROJECT = 'project';
-const STORE_MEDIA = 'media';
+export const DB_NAME = 'diapo-draft-db';
+export const DB_VERSION = 2;
+export const STORE_PROJECT = 'project';
+export const STORE_PROJECTS = 'projects';
+export const STORE_MEDIA = 'media';
 const PROJECT_KEY = 'current';
 
-function openDb(): Promise<IDBDatabase> {
+export function openDraftDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_PROJECT)) {
         db.createObjectStore(STORE_PROJECT);
+      }
+      if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+        db.createObjectStore(STORE_PROJECTS, { keyPath: 'id' });
       }
       if (!db.objectStoreNames.contains(STORE_MEDIA)) {
         db.createObjectStore(STORE_MEDIA);
@@ -28,7 +32,7 @@ function runTx<T>(
   mode: IDBTransactionMode,
   executor: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
-  return openDb().then(
+  return openDraftDb().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
         const tx = db.transaction(storeName, mode);
@@ -110,7 +114,7 @@ export async function deleteMediaBlob(mediaId: string): Promise<void> {
 }
 
 export async function clearDraftStorage(): Promise<void> {
-  const db = await openDb();
+  const db = await openDraftDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_PROJECT, STORE_MEDIA], 'readwrite');
     tx.objectStore(STORE_PROJECT).clear();

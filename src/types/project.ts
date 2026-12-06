@@ -40,6 +40,20 @@ export interface ProjectState {
   audioClips: AudioClip[];
 }
 
+export interface ProjectHistory {
+  past: ProjectState[];
+  future: ProjectState[];
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  state: ProjectState;
+  history: ProjectHistory;
+}
+
 export interface LoadedPhotoAsset {
   mediaId: string;
   bitmap: ImageBitmap;
