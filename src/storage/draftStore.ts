@@ -9,6 +9,25 @@ const PROJECT_KEY = 'current';
 
 export function openDraftDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer =
+      typeof window !== 'undefined'
+        ? window.setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              reject(new Error('IndexedDB open timed out'));
+            }
+          }, 3000)
+        : null;
+
+    const finish = (cb: () => void) => {
+      if (timer !== null) window.clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        cb();
+      }
+    };
+
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -22,8 +41,15 @@ export function openDraftDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_MEDIA);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+      };
+      finish(() => resolve(db));
+    };
+    req.onerror = () => finish(() => reject(req.error ?? new Error('IndexedDB open failed')));
+    req.onblocked = () => finish(() => reject(new Error('IndexedDB upgrade blocked')));
   });
 }
 

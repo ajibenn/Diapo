@@ -82,7 +82,11 @@ export default function App({ onBusyChange }: AppProps) {
   };
 
   if (loading) {
-    return <div className="app-shell" />;
+    return (
+      <div className="app-shell projects-screen">
+        <div className="projects-empty">Chargement…</div>
+      </div>
+    );
   }
 
   if (!activeProject) {

@@ -30,6 +30,7 @@ let mockState: ProjectState = {
 
 let mockProjects: ProjectRecord[] = [];
 let mockActiveProject: ProjectRecord | null = null;
+let mockLoading = false;
 let mockCanUndo = false;
 let mockCanRedo = false;
 let mockCanInstall = false;
@@ -38,7 +39,7 @@ vi.mock('./state/useProjectsManager', () => ({
   useProjectsManager: () => ({
     projects: mockProjects,
     activeProject: mockActiveProject,
-    loading: false,
+    loading: mockLoading,
     openProject: mockOpenProject,
     createProject: mockCreateProject,
     renameProject: mockRenameProject,
@@ -111,6 +112,7 @@ describe('App multi-projects & editor UI', () => {
     };
     mockProjects = [];
     mockActiveProject = null;
+    mockLoading = false;
     mockCanUndo = false;
     mockCanRedo = false;
     mockCanInstall = false;
@@ -207,5 +209,11 @@ describe('App multi-projects & editor UI', () => {
     const cutToPhotosBtn = screen.getByRole('button', { name: /Couper à la fin des photos/i });
     fireEvent.click(cutToPhotosBtn);
     expect(mockUpdateAudioClip).toHaveBeenCalledWith('a1', { trimEndMs: 5400 });
+  });
+
+  it('shows visible loading text instead of an empty black screen while loading', () => {
+    mockLoading = true;
+    render(<App />);
+    expect(screen.getByText(/Chargement/i)).toBeInTheDocument();
   });
 });
