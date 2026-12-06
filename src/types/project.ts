@@ -10,7 +10,16 @@ export type TransitionType =
   | 'slide-right'
   | 'zoom-soft'
   | 'blur-fade'
-  | 'wipe';
+  | 'wipe'
+  | 'spin'
+  | 'flip'
+  | 'curtain'
+  | 'blur-peak'
+  | 'iris-circle'
+  | 'iris-heart'
+  | 'iris-star'
+  | 'iris-diamond'
+  | 'iris-hexagon';
 
 export interface PhotoItem {
   id: string;

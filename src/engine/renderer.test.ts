@@ -24,7 +24,13 @@ function createMockCtx() {
     scale: vi.fn(),
     beginPath: vi.fn(),
     rect: vi.fn(),
+    arc: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    bezierCurveTo: vi.fn(),
+    closePath: vi.fn(),
     clip: vi.fn(),
+    rotate: vi.fn(),
     getSaveBalance: () => saveDepth,
     getMaxDepth: () => maxDepth,
   };
@@ -61,6 +67,7 @@ describe('renderer & mediaLoader', () => {
     const emptyState: ProjectState = {
       aspectRatio: '9:16',
       fitMode: 'blur-fit',
+      loopPhotos: false,
       photos: [],
       audioClips: [],
     };
@@ -72,6 +79,7 @@ describe('renderer & mediaLoader', () => {
     const state: ProjectState = {
       aspectRatio: '9:16',
       fitMode: 'blur-fit',
+      loopPhotos: false,
       photos: [
         { id: 'p1', mediaId: 'm1', name: '1.jpg', durationMs: 3000, transitionAfter: 'none' },
       ],
@@ -84,7 +92,7 @@ describe('renderer & mediaLoader', () => {
     expect(ctx2.drawImage).not.toHaveBeenCalled();
   });
 
-  it('renders all 8 transition types cleanly with balanced ctx save/restore', () => {
+  it('renders all 17 transition types cleanly across start/mid/end with balanced ctx save/restore', () => {
     const transitions: TransitionType[] = [
       'none',
       'crossfade',
@@ -94,6 +102,15 @@ describe('renderer & mediaLoader', () => {
       'zoom-soft',
       'blur-fade',
       'wipe',
+      'spin',
+      'flip',
+      'curtain',
+      'blur-peak',
+      'iris-circle',
+      'iris-heart',
+      'iris-star',
+      'iris-diamond',
+      'iris-hexagon',
     ];
     const assets = new Map([
       ['m1', createFakeAsset('m1')],
@@ -101,19 +118,22 @@ describe('renderer & mediaLoader', () => {
     ]);
 
     for (const transition of transitions) {
-      const ctx = createMockCtx();
-      const state: ProjectState = {
-        aspectRatio: '9:16',
-        fitMode: 'blur-fit',
-        photos: [
-          { id: 'p1', mediaId: 'm1', name: '1.jpg', durationMs: 3000, transitionAfter: transition },
-          { id: 'p2', mediaId: 'm2', name: '2.jpg', durationMs: 3000, transitionAfter: 'none' },
-        ],
-        audioClips: [],
-      };
-      renderFrame(ctx as unknown as CanvasRenderingContext2D, state, 2700, assets);
-      expect(ctx.getSaveBalance()).toBe(0);
-      expect(ctx.drawImage).toHaveBeenCalled();
+      for (const timeMs of [2400, 2700, 2999]) {
+        const ctx = createMockCtx();
+        const state: ProjectState = {
+          aspectRatio: '9:16',
+          fitMode: 'blur-fit',
+          loopPhotos: false,
+          photos: [
+            { id: 'p1', mediaId: 'm1', name: '1.jpg', durationMs: 3000, transitionAfter: transition },
+            { id: 'p2', mediaId: 'm2', name: '2.jpg', durationMs: 3000, transitionAfter: 'none' },
+          ],
+          audioClips: [],
+        };
+        renderFrame(ctx as unknown as CanvasRenderingContext2D, state, timeMs, assets);
+        expect(ctx.getSaveBalance()).toBe(0);
+        expect(ctx.drawImage).toHaveBeenCalled();
+      }
     }
   });
 

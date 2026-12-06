@@ -1,5 +1,30 @@
-import type { AspectRatio, FitMode, LoadedPhotoAsset, ProjectState } from '../types/project';
+import type {
+  AspectRatio,
+  FitMode,
+  LoadedPhotoAsset,
+  ProjectState,
+  TransitionType,
+} from '../types/project';
 import { resolveFrameAtTime } from './timeline';
+
+let scratchCanvas: HTMLCanvasElement | null = null;
+let tinyCanvas: HTMLCanvasElement | null = null;
+
+function getScratchCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!scratchCanvas) scratchCanvas = document.createElement('canvas');
+  if (scratchCanvas.width !== width) scratchCanvas.width = width;
+  if (scratchCanvas.height !== height) scratchCanvas.height = height;
+  return scratchCanvas;
+}
+
+function getTinyCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!tinyCanvas) tinyCanvas = document.createElement('canvas');
+  if (tinyCanvas.width !== width) tinyCanvas.width = width;
+  if (tinyCanvas.height !== height) tinyCanvas.height = height;
+  return tinyCanvas;
+}
 
 export function getOutputDimensions(ratio: AspectRatio): { width: number; height: number } {
   switch (ratio) {
@@ -60,6 +85,123 @@ export function drawPhotoFitted(
   const bgH = asset.blurredBg.height || asset.height;
   drawCovered(ctx, asset.blurredBg, bgW, bgH, width, height);
   drawContained(ctx, asset.bitmap, asset.width, asset.height, width, height);
+}
+
+function drawBlurredPhoto(
+  ctx: CanvasRenderingContext2D,
+  asset: LoadedPhotoAsset,
+  fitMode: FitMode,
+  width: number,
+  height: number,
+  blurFactor: number,
+): void {
+  if (blurFactor <= 0.03) {
+    drawPhotoFitted(ctx, asset, fitMode, width, height);
+    return;
+  }
+
+  const scratch = getScratchCanvas(width, height);
+  const sCtx = scratch?.getContext('2d') ?? null;
+  const downScale = Math.max(0.035, 1 - blurFactor * 0.94);
+  const tinyW = Math.max(8, Math.round(width * downScale));
+  const tinyH = Math.max(8, Math.round(height * downScale));
+  const tiny = getTinyCanvas(tinyW, tinyH);
+  const tCtx = tiny?.getContext('2d') ?? null;
+
+  if (scratch && sCtx && tiny && tCtx) {
+    sCtx.fillStyle = '#000000';
+    sCtx.fillRect(0, 0, width, height);
+    drawPhotoFitted(sCtx, asset, fitMode, width, height);
+
+    tCtx.imageSmoothingEnabled = true;
+    tCtx.imageSmoothingQuality = 'high';
+    tCtx.clearRect(0, 0, tinyW, tinyH);
+    tCtx.drawImage(scratch, 0, 0, tinyW, tinyH);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(tiny, 0, 0, width, height);
+    ctx.restore();
+    return;
+  }
+
+  drawPhotoFitted(ctx, asset, fitMode, width, height);
+}
+
+function traceIrisPath(
+  ctx: CanvasRenderingContext2D,
+  type: Extract<
+    TransitionType,
+    'iris-circle' | 'iris-heart' | 'iris-star' | 'iris-diamond' | 'iris-hexagon'
+  >,
+  cx: number,
+  cy: number,
+  radius: number,
+): void {
+  ctx.beginPath();
+  switch (type) {
+    case 'iris-circle': {
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      break;
+    }
+    case 'iris-diamond': {
+      ctx.moveTo(cx, cy - radius);
+      ctx.lineTo(cx + radius, cy);
+      ctx.lineTo(cx, cy + radius);
+      ctx.lineTo(cx - radius, cy);
+      ctx.closePath();
+      break;
+    }
+    case 'iris-hexagon': {
+      for (let i = 0; i < 6; i++) {
+        const angle = (Math.PI / 3) * i - Math.PI / 2;
+        const x = cx + Math.cos(angle) * radius;
+        const y = cy + Math.sin(angle) * radius;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      break;
+    }
+    case 'iris-star': {
+      const spikes = 5;
+      const innerR = radius * 0.45;
+      for (let i = 0; i < spikes * 2; i++) {
+        const r = i % 2 === 0 ? radius : innerR;
+        const angle = (Math.PI / spikes) * i - Math.PI / 2;
+        const x = cx + Math.cos(angle) * r;
+        const y = cy + Math.sin(angle) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      break;
+    }
+    case 'iris-heart': {
+      const s = radius * 1.15;
+      const topY = cy - s * 0.25;
+      ctx.moveTo(cx, topY + s * 0.35);
+      ctx.bezierCurveTo(
+        cx - s * 0.5,
+        topY - s * 0.35,
+        cx - s * 1.15,
+        topY + s * 0.35,
+        cx,
+        topY + s * 1.05,
+      );
+      ctx.bezierCurveTo(
+        cx + s * 1.15,
+        topY + s * 0.35,
+        cx + s * 0.5,
+        topY - s * 0.35,
+        cx,
+        topY + s * 0.35,
+      );
+      ctx.closePath();
+      break;
+    }
+  }
 }
 
 function easeInOut(t: number): number {
@@ -200,11 +342,102 @@ export function renderFrame(
       ctx.restore();
       break;
     }
+    case 'blur-peak': {
+      const blurFactor = Math.sin(p * Math.PI);
+      const blend = Math.max(0, Math.min(1, (p - 0.35) / 0.3));
+      ctx.save();
+      if (blend < 1) {
+        ctx.globalAlpha = 1 - blend;
+        drawBlurredPhoto(ctx, from, state.fitMode, width, height, blurFactor);
+      }
+      if (blend > 0) {
+        ctx.globalAlpha = blend;
+        drawBlurredPhoto(ctx, to, state.fitMode, width, height, blurFactor);
+      }
+      ctx.restore();
+      break;
+    }
     case 'wipe': {
       drawPhotoFitted(ctx, from, state.fitMode, width, height);
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, width * eased, height);
+      ctx.clip();
+      drawPhotoFitted(ctx, to, state.fitMode, width, height);
+      ctx.restore();
+      break;
+    }
+    case 'curtain': {
+      drawPhotoFitted(ctx, to, state.fitMode, width, height);
+      const offset = eased * (width / 2);
+
+      ctx.save();
+      ctx.translate(-offset, 0);
+      ctx.beginPath();
+      ctx.rect(0, 0, width / 2, height);
+      ctx.clip();
+      drawPhotoFitted(ctx, from, state.fitMode, width, height);
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(offset, 0);
+      ctx.beginPath();
+      ctx.rect(width / 2, 0, width / 2, height);
+      ctx.clip();
+      drawPhotoFitted(ctx, from, state.fitMode, width, height);
+      ctx.restore();
+      break;
+    }
+    case 'spin': {
+      ctx.save();
+      ctx.translate(width / 2, height / 2);
+      if (p < 0.5) {
+        const t = easeInOut(p * 2);
+        const s = Math.max(0.01, 1 - t);
+        ctx.rotate(t * Math.PI);
+        ctx.scale(s, s);
+        ctx.globalAlpha = Math.max(0, 1 - t * 0.9);
+        ctx.translate(-width / 2, -height / 2);
+        drawPhotoFitted(ctx, from, state.fitMode, width, height);
+      } else {
+        const t = easeInOut((p - 0.5) * 2);
+        const s = Math.max(0.01, t);
+        ctx.rotate(-(1 - t) * Math.PI);
+        ctx.scale(s, s);
+        ctx.globalAlpha = Math.min(1, 0.1 + t * 0.9);
+        ctx.translate(-width / 2, -height / 2);
+        drawPhotoFitted(ctx, to, state.fitMode, width, height);
+      }
+      ctx.restore();
+      break;
+    }
+    case 'flip': {
+      ctx.save();
+      ctx.translate(width / 2, height / 2);
+      if (p < 0.5) {
+        const sx = Math.max(0.01, Math.cos(eased * Math.PI));
+        ctx.scale(sx, 1);
+        ctx.translate(-width / 2, -height / 2);
+        drawPhotoFitted(ctx, from, state.fitMode, width, height);
+      } else {
+        const sx = Math.max(0.01, -Math.cos(eased * Math.PI));
+        ctx.scale(sx, 1);
+        ctx.translate(-width / 2, -height / 2);
+        drawPhotoFitted(ctx, to, state.fitMode, width, height);
+      }
+      ctx.restore();
+      break;
+    }
+    case 'iris-circle':
+    case 'iris-heart':
+    case 'iris-star':
+    case 'iris-diamond':
+    case 'iris-hexagon': {
+      drawPhotoFitted(ctx, from, state.fitMode, width, height);
+      const maxRadius = Math.hypot(width, height) * 0.85;
+      const radius = Math.max(1, maxRadius * eased);
+      ctx.save();
+      traceIrisPath(ctx, frame.type, width / 2, height / 2, radius);
       ctx.clip();
       drawPhotoFitted(ctx, to, state.fitMode, width, height);
       ctx.restore();
