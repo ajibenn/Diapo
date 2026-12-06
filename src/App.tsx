@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { getPhotoTrackDuration } from './engine/timeline';
 import { useProjectStore } from './state/useProjectStore';
+import { useProjectsManager } from './state/useProjectsManager';
+import { useInstallPrompt } from './pwa/useInstallPrompt';
+import { ProjectsScreen } from './components/ProjectsScreen';
 import { TopBar } from './components/TopBar';
 import { PreviewPlayer } from './components/PreviewPlayer';
 import { PhotoTimeline } from './components/PhotoTimeline';
@@ -15,9 +18,27 @@ interface AppProps {
 
 export default function App({ onBusyChange }: AppProps) {
   const {
+    projects,
+    activeProject,
+    loading,
+    openProject,
+    createProject,
+    renameProject,
+    deleteProject,
+    closeProjectToList,
+    syncUpdatedProject,
+  } = useProjectsManager();
+
+  const { canInstall, promptInstall } = useInstallPrompt();
+
+  const {
     state,
     assets,
     audioBlobs,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
     addPhotos,
     reorderPhotos,
     setPhotoDuration,
@@ -32,8 +53,7 @@ export default function App({ onBusyChange }: AppProps) {
     setAspectRatio,
     setFitMode,
     setLoopPhotos,
-    resetProject,
-  } = useProjectStore();
+  } = useProjectStore(activeProject, syncUpdatedProject);
 
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [transitionPhotoId, setTransitionPhotoId] = useState<string | null>(null);
@@ -41,17 +61,17 @@ export default function App({ onBusyChange }: AppProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const hasInteractedRef = useRef(false);
 
-  const selectedPhotoIndex = state.photos.findIndex((p) => p.id === selectedPhotoId);
-  const selectedPhoto = selectedPhotoIndex >= 0 ? state.photos[selectedPhotoIndex] : null;
-  const transitionPhoto = state.photos.find((p) => p.id === transitionPhotoId) ?? null;
-
-  const photoTrackDurationMs = getPhotoTrackDuration(state.photos);
-  const canExport = state.photos.length > 0;
-  const hasContent = state.photos.length > 0 || state.audioClips.length > 0;
+  const activeId = activeProject?.id ?? null;
+  useEffect(() => {
+    setSelectedPhotoId(null);
+    setTransitionPhotoId(null);
+    setIsExporting(false);
+    setIsPlaying(false);
+  }, [activeId]);
 
   useEffect(() => {
-    onBusyChange?.(isPlaying || isExporting || hasInteractedRef.current);
-  }, [isPlaying, isExporting, onBusyChange]);
+    onBusyChange?.(Boolean(activeProject) && (isPlaying || isExporting || hasInteractedRef.current));
+  }, [activeProject, isPlaying, isExporting, onBusyChange]);
 
   const markInteracted = () => {
     if (!hasInteractedRef.current) {
@@ -60,13 +80,49 @@ export default function App({ onBusyChange }: AppProps) {
     }
   };
 
+  if (loading) {
+    return <div className="app-shell" />;
+  }
+
+  if (!activeProject) {
+    return (
+      <ProjectsScreen
+        projects={projects}
+        canInstall={canInstall}
+        onInstall={() => void promptInstall()}
+        onCreateProject={() => void createProject()}
+        onOpenProject={openProject}
+        onRenameProject={(id, name) => void renameProject(id, name)}
+        onDeleteProject={(id) => void deleteProject(id)}
+      />
+    );
+  }
+
+  const selectedPhotoIndex = state.photos.findIndex((p) => p.id === selectedPhotoId);
+  const selectedPhoto = selectedPhotoIndex >= 0 ? state.photos[selectedPhotoIndex] : null;
+  const transitionPhoto = state.photos.find((p) => p.id === transitionPhotoId) ?? null;
+
+  const photoTrackDurationMs = getPhotoTrackDuration(state.photos);
+  const canExport = state.photos.length > 0;
+
   return (
     <div className="app-shell">
       <TopBar
+        projectName={activeProject.name}
         aspectRatio={state.aspectRatio}
         fitMode={state.fitMode}
         canExport={canExport}
-        hasContent={hasContent}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onBackToProjects={closeProjectToList}
+        onUndo={() => {
+          markInteracted();
+          undo();
+        }}
+        onRedo={() => {
+          markInteracted();
+          redo();
+        }}
         onAspectRatioChange={(ratio) => {
           markInteracted();
           setAspectRatio(ratio);
@@ -74,11 +130,6 @@ export default function App({ onBusyChange }: AppProps) {
         onFitModeChange={(mode) => {
           markInteracted();
           setFitMode(mode);
-        }}
-        onReset={() => {
-          setSelectedPhotoId(null);
-          setTransitionPhotoId(null);
-          void resetProject();
         }}
         onExportClick={() => setIsExporting(true)}
       />
